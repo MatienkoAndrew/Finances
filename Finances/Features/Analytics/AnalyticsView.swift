@@ -2059,8 +2059,14 @@ struct AnalyticsView: View {
     private func selectScale(_ scale: AnalyticsTimeScale) {
         guard scale != selectedScale else { return }
         let latest = AnalyticsSnapshotBuilder.makePage(for: scale, anchorDate: .now).startDate
+        var anchor = pageAnchorDate
+        if selectedScale == .year, scale == .month {
+            // Из года — его последний месяц (у текущего года — текущий), а не январь.
+            let yearPage = AnalyticsSnapshotBuilder.makePage(for: .year, anchorDate: pageAnchorDate)
+            anchor = Calendar.current.date(byAdding: .day, value: -1, to: yearPage.endDateExclusive) ?? anchor
+        }
         selectedScale = scale
-        pageAnchorDate = snappedAnchorDate(min(pageAnchorDate, latest), scale: scale)
+        pageAnchorDate = snappedAnchorDate(min(anchor, latest), scale: scale)
     }
 
     /// График долистали до другой страницы — переключаем на неё весь экран.
