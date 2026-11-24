@@ -27,12 +27,18 @@ enum TransactionListSort: String, CaseIterable, Identifiable {
         }
     }
 
-    var systemImage: String {
+
+    /// Коротко для кнопки: иконка и одно слово.
+    var symbol: String {
         switch self {
         case .date: return "calendar"
-        case .amountDescending: return "arrow.down.circle"
-        case .amountAscending: return "arrow.up.circle"
+        case .amountDescending: return "arrow.down"
+        case .amountAscending: return "arrow.up"
         }
+    }
+
+    var shortTitle: String {
+        self == .date ? "Дата" : "Сумма"
     }
 
     /// Следующий порядок по кругу: по дням → от большого → от малого → по дням.
@@ -55,18 +61,32 @@ enum CategoryListSort: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .amount: return "По сумме"
-        case .count: return "По числу покупок"
+        case .count: return "По покупкам"
         case .name: return "По названию"
         }
     }
 
-    var systemImage: String {
+    var symbol: String {
         switch self {
-        case .amount: return "rublesign.circle"
-        case .count: return "number.circle"
+        case .amount, .count: return "arrow.down"
         case .name: return "textformat"
         }
     }
+
+    var shortTitle: String {
+        switch self {
+        case .amount: return "Сумма"
+        case .count: return "Покупки"
+        case .name: return "А–Я"
+        }
+    }
+
+    /// Следующий порядок по кругу.
+    var next: CategoryListSort {
+        let all = Self.allCases
+        return all[(all.firstIndex(of: self)! + 1) % all.count]
+    }
+
 
     func sorted(_ items: [AnalyticsCategoryTotal]) -> [AnalyticsCategoryTotal] {
         switch self {
@@ -80,25 +100,47 @@ enum CategoryListSort: String, CaseIterable, Identifiable {
     }
 }
 
-/// Кнопка-меню выбора порядка: иконка в панели или рядом с заголовком.
-struct SortMenu<Option: Identifiable & Hashable>: View {
-    let options: [Option]
-    @Binding var selection: Option
-    let title: (Option) -> String
-    let systemImage: (Option) -> String
+/// Компактный переключатель порядка: иконка и одно слово. Касание меняет
+/// порядок по кругу — иконка плавно сменяется, телефон отвечает лёгким щелчком.
+struct SortToggle: View {
+    let symbol: String
+    let title: String
+    /// Полное название порядка — для VoiceOver.
+    let accessibilityTitle: String
+    /// В панели навигации капсулу рисует сама система.
+    var hasBackground = true
+    let action: () -> Void
+
+    @State private var taps = 0
 
     var body: some View {
-        Menu {
-            Picker("Сортировка", selection: $selection.animation(.snappy(duration: 0.25))) {
-                ForEach(options) { option in
-                    Label(title(option), systemImage: systemImage(option)).tag(option)
+        Button {
+            taps += 1
+            withAnimation(.snappy(duration: 0.25), action)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.caption.weight(.bold))
+                    .contentTransition(.symbolEffect(.replace.downUp))
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .contentTransition(.interpolate)
+            }
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, hasBackground ? 10 : 2)
+            .padding(.vertical, hasBackground ? 5 : 0)
+            .background {
+                if hasBackground {
+                    Capsule().fill(Color(.tertiarySystemFill))
                 }
             }
-        } label: {
-            Image(systemName: "arrow.up.arrow.down")
-                .font(.subheadline.weight(.semibold))
+            .contentShape(Capsule())
         }
-        .accessibilityLabel("Сортировка: \(title(selection))")
+        .buttonStyle(.plain)
+        .sensoryFeedback(.selection, trigger: taps)
+        .accessibilityLabel("Сортировка: \(accessibilityTitle)")
+        .accessibilityHint("Переключить порядок")
     }
 }
 
@@ -145,18 +187,14 @@ extension View {
     func transactionSortToolbar(_ sort: Binding<TransactionListSort>) -> some View {
         toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    withAnimation(.snappy(duration: 0.25)) {
-                        sort.wrappedValue = sort.wrappedValue.next
-                    }
-                } label: {
-                    Text(sort.wrappedValue.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .contentTransition(.opacity)
+                SortToggle(
+                    symbol: sort.wrappedValue.symbol,
+                    title: sort.wrappedValue.shortTitle,
+                    accessibilityTitle: sort.wrappedValue.title,
+                    hasBackground: false
+                ) {
+                    sort.wrappedValue = sort.wrappedValue.next
                 }
-                .accessibilityLabel("Сортировка: \(sort.wrappedValue.title)")
-                .accessibilityHint("Переключить порядок")
             }
         }
     }

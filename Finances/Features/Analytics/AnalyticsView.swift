@@ -1617,12 +1617,13 @@ struct AnalyticsView: View {
                 sectionHeader("Категории")
 
                 if !snapshot.categoryTotals.isEmpty {
-                    SortMenu(
-                        options: CategoryListSort.allCases,
-                        selection: $categorySort,
-                        title: \.title,
-                        systemImage: \.systemImage
-                    )
+                    SortToggle(
+                        symbol: categorySort.symbol,
+                        title: categorySort.shortTitle,
+                        accessibilityTitle: categorySort.title
+                    ) {
+                        categorySort = categorySort.next
+                    }
                 }
 
                 Spacer()
