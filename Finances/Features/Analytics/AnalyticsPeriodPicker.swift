@@ -2,52 +2,10 @@
 //  AnalyticsPeriodPicker.swift
 //  Finances
 //
-//  Выбор месяца и года по касанию названия периода в аналитике и
-//  закреплённые кнопки перехода по разделам отчёта.
+//  Выбор месяца и года по касанию названия периода в аналитике.
 //
 
 import SwiftUI
-
-/// Разделы отчёта, к которым можно перейти одним касанием.
-enum AnalyticsReportSection: String, CaseIterable, Identifiable {
-    case overview
-    case categories
-    case daily
-
-    var id: String { rawValue }
-}
-
-/// Компактные кнопки «Обзор», «Категории», «По дням» над отчётом.
-struct AnalyticsSectionBar: View {
-    let dailyTitle: String
-    let onSelect: (AnalyticsReportSection) -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            button("Обзор", .overview)
-            button("Категории", .categories)
-            button(dailyTitle, .daily)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.bar)
-    }
-
-    private func button(_ title: String, _ section: AnalyticsReportSection) -> some View {
-        Button {
-            onSelect(section)
-        } label: {
-            Text(title)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(Color(.tertiarySystemFill), in: Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-}
 
 /// Выбор месяца (а для масштаба «год» — года) из любого прошлого периода.
 struct AnalyticsPeriodPickerSheet: View {
