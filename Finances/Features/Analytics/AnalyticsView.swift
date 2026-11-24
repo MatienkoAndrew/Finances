@@ -370,43 +370,14 @@ struct AnalyticsView: View {
         }
     }
 
-    /// Кнопки разделов закреплены, когда есть отчёт: в режиме меток — при выбранной метке.
-    private var showsSectionBar: Bool {
-        selectedMode == .time || selectedTag != nil
-    }
-
     private func content(_ report: Report) -> some View {
-        ScrollViewReader { proxy in
-            reportScroll(report)
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    if showsSectionBar {
-                        AnalyticsSectionBar(dailyTitle: dailySectionTitle(report)) { section in
-                            // Ленивый стек не знает высот непостроенных разделов: первый
-                            // переход их строит и встаёт примерно, второй — точно на раздел.
-                            // Без анимации: во время анимированной прокрутки ленивый
-                            // стек достраивает разделы и останавливается мимо цели.
-                            proxy.scrollTo(section, anchor: .top)
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                                proxy.scrollTo(section, anchor: .top)
-                            }
-                        }
-                    }
-                }
-        }
+        reportScroll(report)
     }
 
     private func reportScroll(_ report: Report) -> some View {
         ScrollView {
             // Ленивый стек: при смене масштаба строятся только видимые разделы.
             LazyVStack(alignment: .leading, spacing: 24) {
-                // Точка перехода «Обзор» — одна на оба режима. Раньше `.id` стоял
-                // на карточке месяца и на карточке метки сразу, и ленивый стек
-                // принимал их за один вид: в метках оставалась карточка месяца.
-                Color.clear
-                    .frame(height: 0)
-                    .padding(.bottom, -24) // без лишнего отступа стека сверху
-                    .id(AnalyticsReportSection.overview)
-
                 if selectedMode == .time {
                     periodHeroCard(report)
                 } else {
@@ -520,9 +491,7 @@ struct AnalyticsView: View {
 
         // Разбивки идут одна за другой, без переключателя.
         dailySection(report)
-            .id(AnalyticsReportSection.daily)
         categorySection(report)
-            .id(AnalyticsReportSection.categories)
         merchantSection(report)
     }
 
