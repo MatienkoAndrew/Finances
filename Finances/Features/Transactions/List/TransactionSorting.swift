@@ -21,9 +21,9 @@ enum TransactionListSort: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .date: return "По дате"
-        case .amountDescending: return "Сначала крупные"
-        case .amountAscending: return "Сначала мелкие"
+        case .date: return "По дням"
+        case .amountDescending: return "От большого к малому"
+        case .amountAscending: return "От малого к большому"
         }
     }
 
@@ -33,6 +33,12 @@ enum TransactionListSort: String, CaseIterable, Identifiable {
         case .amountDescending: return "arrow.down.circle"
         case .amountAscending: return "arrow.up.circle"
         }
+    }
+
+    /// Следующий порядок по кругу: по дням → от большого → от малого → по дням.
+    var next: TransactionListSort {
+        let all = Self.allCases
+        return all[(all.firstIndex(of: self)! + 1) % all.count]
     }
 }
 
@@ -134,16 +140,23 @@ struct SortedTransactionSections: View {
 }
 
 extension View {
-    /// Меню сортировки операций в панели навигации.
+    /// Порядок операций в панели навигации: касание переключает его по кругу,
+    /// как заголовок «По дням / По неделям» в аналитике.
     func transactionSortToolbar(_ sort: Binding<TransactionListSort>) -> some View {
         toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                SortMenu(
-                    options: TransactionListSort.allCases,
-                    selection: sort,
-                    title: \.title,
-                    systemImage: \.systemImage
-                )
+                Button {
+                    withAnimation(.snappy(duration: 0.25)) {
+                        sort.wrappedValue = sort.wrappedValue.next
+                    }
+                } label: {
+                    Text(sort.wrappedValue.title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .contentTransition(.opacity)
+                }
+                .accessibilityLabel("Сортировка: \(sort.wrappedValue.title)")
+                .accessibilityHint("Переключить порядок")
             }
         }
     }
