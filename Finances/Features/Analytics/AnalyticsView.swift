@@ -42,13 +42,11 @@ struct AnalyticsView: View {
 
     @State private var categoryNavigationTarget: String?
     /// Свёрнут ли раздел «По дням / неделям / месяцам» (запоминается).
-    /// Нижний раздел режима времени по неделям вместо дней (месяц) или месяцев (год).
-    /// Переключается касанием заголовка и запоминается.
-    @AppStorage("analytics.lowerSectionWeeks") private var showsWeeks = false
+    /// Вид «Динамики»: график, календарь (месяцы в году) или недели. Запоминается.
+    @AppStorage("analytics.dynamicsView") private var dynamicsView: DynamicsView = .chart
     /// Вид графика по категориям (выбор запоминается между запусками).
     @AppStorage("analytics.categoryChartStyle") private var categoryChartStyle: CategoryChartStyle = .bars
     /// Порядок строк в списке категорий (запоминается).
-    @AppStorage(CategoryListSort.storageKey) private var categorySort: CategoryListSort = .amount
     @State private var isShowingPeriodPicker = false
 
     /// Самый ранний год с операциями — граница выбора месяца.
@@ -181,8 +179,8 @@ struct AnalyticsView: View {
                     matches: { tx in page.contains(tx.date) && filterMatches(tx) },
                     containsDate: { date in page.contains(date) }
                 ),
-                tagDailyTotals: showsWeeks ? index.dailyExpense : [:],
-                timeWeeks: showsWeeks ? Self.weeks(in: page, dailyExpense: index.dailyExpense) : [],
+                tagDailyTotals: dynamicsView == .weeks ? index.dailyExpense : [:],
+                timeWeeks: dynamicsView == .weeks ? Self.weeks(in: page, dailyExpense: index.dailyExpense) : [],
                 comparison: AnalyticsPeriodComparisonBuilder.build(
                     index: index,
                     scale: selectedScale,
@@ -217,7 +215,12 @@ struct AnalyticsView: View {
             let tagged = index.tagged(tag.name)
             let available = TagAnalyticsBuilder.availableGranularities(for: tag, taggedTransactions: tagged)
             let granularity: TagBinGranularity?
-            if let tagGranularityOverride, available.contains(tagGranularityOverride) {
+            if dynamicsView == .weeks {
+                granularity = .weekly
+            } else if dynamicsView == .calendar {
+                // Календарь по дням, а для долгой метки — плитки месяцев.
+                granularity = available.contains(.daily) ? .daily : .monthly
+            } else if let tagGranularityOverride, available.contains(tagGranularityOverride) {
                 granularity = tagGranularityOverride
             } else if available.contains(.daily) {
                 // По умолчанию — дни (календарь), если период не слишком длинный.
@@ -487,10 +490,7 @@ struct AnalyticsView: View {
     /// График и разбивки — общие для режимов времени и меток.
     @ViewBuilder
     private func breakdownSections(_ report: Report) -> some View {
-        chartSection(report)
-
-        // Разбивки идут одна за другой, без переключателя.
-        dailySection(report)
+        dynamicsSection(report)
         categorySection(report)
         merchantSection(report)
     }
@@ -941,13 +941,126 @@ struct AnalyticsView: View {
 
     // MARK: - Expense chart
 
-    private func chartSection(_ report: Report) -> some View {
+    /// «Динамика»: траты по времени одним разделом. Справа от заголовка —
+    /// вид, как у категорий: график, календарь по дням (в году — плитки
+    /// месяцев) или строки недель.
+    private func dynamicsSection(_ report: Report) -> some View {
         let snapshot = report.snapshot
+        let hasData = !snapshot.chartPoints.isEmpty
 
         return VStack(alignment: .leading, spacing: 10) {
-            sectionHeader("Динамика")
+            HStack {
+                sectionHeader("Динамика")
+                Spacer()
+                if hasData {
+                    Picker("Вид", selection: $dynamicsView.animation(.snappy(duration: 0.25))) {
+                        ForEach(DynamicsView.allCases) { view in
+                            Image(systemName: view.iconName(showsMonths: calendarShowsMonths(report)))
+                                .accessibilityLabel(view.title(showsMonths: calendarShowsMonths(report)))
+                                .tag(view)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                }
+            }
 
-            VStack(alignment: .leading, spacing: 14) {
+            if !hasData {
+                emptyText("Нет расходов для выбранного периода")
+                    .analyticsCard()
+            } else {
+                switch dynamicsView {
+                case .chart:
+                    chartCard(report)
+                case .calendar, .weeks:
+                    VStack(alignment: .leading, spacing: 14) {
+                        dynamicsAverage(report)
+                        dynamicsBreakdown(report)
+                    }
+                    .analyticsCard(padding: 12)
+                }
+            }
+        }
+    }
+
+    /// В году и у долгой метки календарь — это плитки месяцев.
+    private func calendarShowsMonths(_ report: Report) -> Bool {
+        selectedMode == .time ? selectedScale == .year : report.tagGranularity == .monthly
+    }
+
+    /// Среднее над календарём и неделями — как над графиком.
+    private func dynamicsAverage(_ report: Report) -> some View {
+        let snapshot = report.snapshot
+        let title = selectedMode == .time
+            ? selectedScale.averageTitle
+            : (report.tagGranularity?.averageTitle ?? "СРЕДНЕЕ")
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(TagFormatting.rub(snapshot.averageExpensePerBin))
+                .font(.title.weight(.bold))
+                .monospacedDigit()
+                .contentTransition(.numericText())
+            Text(snapshot.page.displayTitle)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 4)
+    }
+
+    @ViewBuilder
+    private func dynamicsBreakdown(_ report: Report) -> some View {
+        let snapshot = report.snapshot
+        let page = snapshot.page
+        switch (selectedMode, dynamicsView) {
+        case (.time, .weeks):
+            weekRows(
+                report.timeWeeks,
+                periodStart: page.startDate,
+                periodEnd: page.endDateExclusive,
+                dailyTotals: report.tagDailyTotals,
+                scope: timeWeekScope
+            )
+        case (.time, _):
+            if selectedScale == .year {
+                monthTiles(snapshot, tag: nil)
+            } else {
+                dailyCalendar(snapshot)
+            }
+        case (.tags, .weeks):
+            if let tag = selectedTag {
+                weekRows(
+                    snapshot.chartPoints,
+                    periodStart: page.startDate,
+                    periodEnd: page.endDateExclusive,
+                    dailyTotals: report.tagDailyTotals,
+                    scope: { week in
+                        tagBinScope(
+                            for: AnalyticsTimeTotal(id: week.id, date: week.date, title: week.title, total: week.total),
+                            tag: tag,
+                            granularity: .weekly
+                        )
+                    }
+                )
+            }
+        case (.tags, _):
+            if let tag = selectedTag {
+                if report.tagGranularity == .monthly {
+                    monthTiles(snapshot, tag: tag)
+                } else {
+                    dailyCalendar(snapshot, tag: tag)
+                }
+            }
+        }
+    }
+
+    /// Вид «график»: вся история лентой (время) или столбики периода метки.
+    private func chartCard(_ report: Report) -> some View {
+        let snapshot = report.snapshot
+
+        return VStack(alignment: .leading, spacing: 14) {
                 if selectedMode == .tags {
                     tagGranularityPicker(report)
                 }
@@ -989,9 +1102,8 @@ struct AnalyticsView: View {
                 } else {
                     emptyText("Нет расходов для выбранного периода")
                 }
-            }
-            .analyticsCard()
         }
+        .analyticsCard()
     }
 
     private func emptyText(_ text: String) -> some View {
@@ -1003,91 +1115,6 @@ struct AnalyticsView: View {
     }
 
     // MARK: - Lower sections
-
-    private func dailySection(_ report: Report) -> some View {
-        let snapshot = report.snapshot
-
-        return VStack(alignment: .leading, spacing: 10) {
-            dailySectionHeader(report)
-
-            Group {
-                if snapshot.chartPoints.isEmpty {
-                    emptyText("Нет расходов для выбранного периода")
-                        .analyticsCard()
-                } else if selectedMode == .time && showsWeeks {
-                    weekRows(
-                        report.timeWeeks,
-                        periodStart: snapshot.page.startDate,
-                        periodEnd: snapshot.page.endDateExclusive,
-                        dailyTotals: report.tagDailyTotals,
-                        scope: timeWeekScope
-                    )
-                    .analyticsCard(padding: 12)
-                } else if selectedMode == .time && selectedScale != .year {
-                    dailyCalendar(snapshot)
-                        .analyticsCard(padding: 12)
-                } else if selectedMode == .tags,
-                          report.tagGranularity == .daily,
-                          let tag = selectedTag {
-                    // Метка по дням — тот же календарь, но только траты с меткой.
-                    dailyCalendar(snapshot, tag: tag)
-                        .analyticsCard(padding: 12)
-                } else if selectedMode == .tags,
-                          report.tagGranularity == .weekly,
-                          let tag = selectedTag {
-                    weekRows(
-                        snapshot.chartPoints,
-                        periodStart: snapshot.page.startDate,
-                        periodEnd: snapshot.page.endDateExclusive,
-                        dailyTotals: report.tagDailyTotals,
-                        scope: { week in
-                            tagBinScope(
-                                for: AnalyticsTimeTotal(id: week.id, date: week.date, title: week.title, total: week.total),
-                                tag: tag,
-                                granularity: .weekly
-                            )
-                        }
-                    )
-                    .analyticsCard(padding: 12)
-                } else if (selectedMode == .tags && report.tagGranularity == .monthly)
-                            || (selectedMode == .time && selectedScale == .year) {
-                    monthTiles(snapshot, tag: selectedMode == .tags ? selectedTag : nil)
-                        .analyticsCard(padding: 12)
-                } else {
-                    timeTotalsList(report)
-                }
-            }
-            .transition(.opacity)
-        }
-    }
-
-    /// Заголовок раздела. В режиме времени он же переключатель:
-    /// «По дням» ⇄ «По неделям» в месяце, «По месяцам» ⇄ «По неделям» в году.
-    @ViewBuilder
-    private func dailySectionHeader(_ report: Report) -> some View {
-        let title = Text(dailySectionTitle(report))
-            .font(.title3.weight(.semibold))
-            .foregroundStyle(.primary)
-            .contentTransition(.opacity)
-            .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-        if selectedMode == .time {
-            Button {
-                withAnimation(.snappy(duration: 0.25)) {
-                    showsWeeks.toggle()
-                }
-            } label: {
-                title.contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint(showsWeeks
-                ? (selectedScale == .year ? "Показать по месяцам" : "Показать по дням")
-                : "Показать по неделям")
-        } else {
-            title
-        }
-    }
 
     /// Недели Пн–Вс внутри периода (крайние обрезаны по его границам), до сегодня.
     private static func weeks(in page: AnalyticsPeriodPage, dailyExpense: [Date: Double]) -> [AnalyticsChartPoint] {
@@ -1481,69 +1508,6 @@ struct AnalyticsView: View {
         return Array(symbols[shift...] + symbols[..<shift])
     }
 
-    private func dailySectionTitle(_ report: Report) -> String {
-        if selectedMode == .tags, let granularity = report.tagGranularity {
-            return granularity.sectionTitle
-        }
-        if showsWeeks { return "По неделям" }
-        return selectedScale == .year ? "По месяцам" : "По дням"
-    }
-
-    /// Год и метки: строки на одной карточке с полоской относительно самого дорогого.
-    private func timeTotalsList(_ report: Report) -> some View {
-        let items = report.snapshot.lowerTimeTotals
-        let maxTotal = items.map(\.total).max() ?? 0
-        let color = selectedMode == .tags ? (selectedTag.map(tagColor) ?? .red) : .red
-
-        return SettingsCard {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                if index > 0 {
-                    Divider()
-                        .padding(.leading, 16)
-                }
-                dailySectionRow(for: item, maxTotal: maxTotal, color: color, granularity: report.tagGranularity)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func dailySectionRow(
-        for item: AnalyticsTimeTotal,
-        maxTotal: Double,
-        color: Color,
-        granularity: TagBinGranularity?
-    ) -> some View {
-        if selectedMode == .time {
-            NavigationLink {
-                if selectedScale == .year {
-                    TransactionListByKindView(
-                        kind: .expense,
-                        scope: monthScope(for: item.date)
-                    )
-                } else {
-                    TransactionListByDateView(date: item.date)
-                }
-            } label: {
-                timeTotalRowLabel(for: item, maxTotal: maxTotal, color: color)
-            }
-            .buttonStyle(SettingsPressStyle())
-        } else if let tag = selectedTag {
-            // В режиме Tags строки кликабельны: переход к списку расходов
-            // с этим тегом за данный день/неделю/месяц.
-            NavigationLink {
-                TransactionListByKindView(
-                    kind: .expense,
-                    scope: tagBinScope(for: item, tag: tag, granularity: granularity)
-                )
-            } label: {
-                timeTotalRowLabel(for: item, maxTotal: maxTotal, color: color)
-            }
-            .buttonStyle(SettingsPressStyle())
-        } else {
-            timeTotalRowLabel(for: item, maxTotal: maxTotal, color: color)
-        }
-    }
-
     /// Создаёт скоуп для конкретного бина (день/неделя/месяц) в режиме Tags.
     private func tagBinScope(
         for item: AnalyticsTimeTotal,
@@ -1581,31 +1545,6 @@ struct AnalyticsView: View {
         )
     }
 
-    /// Строка периода: сумма и полоска относительно самого дорогого.
-    private func timeTotalRowLabel(for item: AnalyticsTimeTotal, maxTotal: Double, color: Color) -> some View {
-        let share = maxTotal > 0 ? max(item.total, 0) / maxTotal : 0
-
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(item.title)
-                    .foregroundStyle(item.total > 0 ? Color.primary : Color.secondary)
-                Spacer(minLength: 8)
-                Text(formattedRubAmount(item.total))
-                    .fontWeight(.semibold)
-                    .monospacedDigit()
-                    .foregroundStyle(item.total > 0 ? Color.primary : Color.secondary)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-
-            AnalyticsShareBar(share: share, color: color)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .contentShape(Rectangle())
-    }
-
     // MARK: - Categories
 
     /// Категории: график выбранного вида и список с подкатегориями.
@@ -1615,16 +1554,6 @@ struct AnalyticsView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 sectionHeader("Категории")
-
-                if !snapshot.categoryTotals.isEmpty {
-                    SortToggle(
-                        symbol: categorySort.symbol,
-                        title: categorySort.shortTitle,
-                        accessibilityTitle: categorySort.title
-                    ) {
-                        categorySort = categorySort.next
-                    }
-                }
 
                 Spacer()
 
@@ -1669,7 +1598,7 @@ struct AnalyticsView: View {
         let maxTotal = snapshot.categoryTotals.map(\.total).max() ?? 0
 
         return SettingsCard {
-            ForEach(Array(categorySort.sorted(snapshot.categoryTotals).enumerated()), id: \.element.id) { index, item in
+            ForEach(Array(snapshot.categoryTotals.sorted { $0.total > $1.total }.enumerated()), id: \.element.id) { index, item in
                 if index > 0 {
                     SettingsDivider()
                 }
@@ -2139,6 +2068,32 @@ struct AnalyticsView: View {
 
     private func formattedRubAmount(_ value: Double) -> String {
         AnalyticsFormat.rub(value)
+    }
+}
+
+/// Вид «Динамики».
+enum DynamicsView: String, CaseIterable, Identifiable {
+    case chart
+    /// Календарь по дням; в году и у долгой метки — плитки месяцев.
+    case calendar
+    case weeks
+
+    var id: String { rawValue }
+
+    func title(showsMonths: Bool) -> String {
+        switch self {
+        case .chart: return "График"
+        case .calendar: return showsMonths ? "По месяцам" : "По дням"
+        case .weeks: return "По неделям"
+        }
+    }
+
+    func iconName(showsMonths: Bool) -> String {
+        switch self {
+        case .chart: return "chart.bar.fill"
+        case .calendar: return showsMonths ? "square.grid.3x3.fill" : "calendar"
+        case .weeks: return "list.bullet"
+        }
     }
 }
 

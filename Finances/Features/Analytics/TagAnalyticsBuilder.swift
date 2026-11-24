@@ -30,14 +30,6 @@ enum TagBinGranularity: CaseIterable {
         }
     }
 
-    var sectionTitle: String {
-        switch self {
-        case .daily: return "По дням"
-        case .weekly: return "По неделям"
-        case .monthly: return "По месяцам"
-        }
-    }
-
     var averageTitle: String {
         switch self {
         case .daily: return "СРЕДНЕЕ В ДЕНЬ"
@@ -250,10 +242,6 @@ enum TagAnalyticsBuilder {
             )
         }
 
-        let lowerTimeTotals = chartPoints.reversed().map {
-            AnalyticsTimeTotal(id: $0.id, date: $0.date, title: $0.title, total: $0.total)
-        }
-
 
         let merchantTotals = Array(
             merchantMap
@@ -277,7 +265,6 @@ enum TagAnalyticsBuilder {
         return AnalyticsSnapshot(
             page: page,
             chartPoints: chartPoints,
-            lowerTimeTotals: lowerTimeTotals,
             totalExpensesRub: totalExpensesRub,
             totalIncomeRub: totalIncomeRub,
             expenseCount: expenseCount,

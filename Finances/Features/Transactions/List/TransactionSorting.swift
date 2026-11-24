@@ -3,7 +3,7 @@
 //  Finances
 //
 //  Сортировка списков, которые открываются из аналитики: операции по дням
-//  или по сумме, категории по сумме, числу покупок или названию.
+//  или по сумме.
 //
 
 import SwiftUI
@@ -45,58 +45,6 @@ enum TransactionListSort: String, CaseIterable, Identifiable {
     var next: TransactionListSort {
         let all = Self.allCases
         return all[(all.firstIndex(of: self)! + 1) % all.count]
-    }
-}
-
-/// Порядок категорий в аналитике. Выбор запоминается.
-enum CategoryListSort: String, CaseIterable, Identifiable {
-    case amount
-    case count
-    case name
-
-    static let storageKey = "analytics.categorySort"
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .amount: return "По сумме"
-        case .count: return "По покупкам"
-        case .name: return "По названию"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .amount, .count: return "arrow.down"
-        case .name: return "textformat"
-        }
-    }
-
-    var shortTitle: String {
-        switch self {
-        case .amount: return "Сумма"
-        case .count: return "Покупки"
-        case .name: return "А–Я"
-        }
-    }
-
-    /// Следующий порядок по кругу.
-    var next: CategoryListSort {
-        let all = Self.allCases
-        return all[(all.firstIndex(of: self)! + 1) % all.count]
-    }
-
-
-    func sorted(_ items: [AnalyticsCategoryTotal]) -> [AnalyticsCategoryTotal] {
-        switch self {
-        case .amount:
-            return items.sorted { $0.total > $1.total }
-        case .count:
-            return items.sorted { ($0.count, $0.total) > ($1.count, $1.total) }
-        case .name:
-            return items.sorted { $0.category.localizedCompare($1.category) == .orderedAscending }
-        }
     }
 }
 

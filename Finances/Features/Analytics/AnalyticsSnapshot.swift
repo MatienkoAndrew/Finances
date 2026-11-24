@@ -63,7 +63,6 @@ struct AnalyticsMerchantTotal: Identifiable {
 struct AnalyticsSnapshot {
     let page: AnalyticsPeriodPage
     let chartPoints: [AnalyticsChartPoint]
-    let lowerTimeTotals: [AnalyticsTimeTotal]
 
     let totalExpensesRub: Double
     let totalIncomeRub: Double
@@ -93,7 +92,6 @@ struct AnalyticsSnapshot {
         AnalyticsSnapshot(
             page: page,
             chartPoints: [],
-            lowerTimeTotals: [],
             totalExpensesRub: 0,
             totalIncomeRub: 0,
             expenseCount: 0,
@@ -217,32 +215,7 @@ enum AnalyticsSnapshotBuilder {
             )
         }
 
-        // Вычисляем последнюю релевантную дату для фильтрации
         let now = Date()
-        let lastRelevantDate: Date
-        
-        // Операции идут новыми сверху: первая в отрезке — самая поздняя.
-        if let lastTransactionDate = range.isEmpty ? nil : index.dates[range.lowerBound] {
-            // Используем последнюю транзакцию или текущую дату, в зависимости от того, что раньше
-            lastRelevantDate = min(lastTransactionDate, now)
-        } else {
-            // Если нет транзакций, используем текущую дату
-            lastRelevantDate = now
-        }
-        
-        // Фильтруем chartPoints: показываем только те, которые не в будущем
-        let filteredChartPoints = chartPoints.filter { $0.date <= lastRelevantDate }
-        
-        let lowerTimeTotals = filteredChartPoints
-            .reversed()
-            .map {
-                AnalyticsTimeTotal(
-                    id: $0.id,
-                    date: $0.date,
-                    title: $0.title,
-                    total: $0.total
-                )
-            }
 
         // Вычисляем эффективное количество бинов для расчета среднего
         let effectiveBinCount: Int
@@ -291,7 +264,6 @@ enum AnalyticsSnapshotBuilder {
         return AnalyticsSnapshot(
             page: page,
             chartPoints: chartPoints,
-            lowerTimeTotals: lowerTimeTotals,
             totalExpensesRub: totalExpensesRub,
             totalIncomeRub: totalIncomeRub,
             expenseCount: expenseCount,
