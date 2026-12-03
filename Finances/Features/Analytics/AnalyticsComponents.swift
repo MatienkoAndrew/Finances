@@ -142,3 +142,106 @@ struct AnalyticsCategoryIcon: View {
             .accessibilityHidden(true)
     }
 }
+
+/// Строка, которую можно смахнуть справа налево, чтобы не учитывать её, и обратно —
+/// слева направо. Строка едет за пальцем, под ней открывается плашка действия;
+/// отпущенная дальше порога — переключается. Исключённая строка серая, касание
+/// тоже возвращает её. Пока идёт смахивание, касания внутри строки не срабатывают.
+struct SwipeExcludeRow<Content: View>: View {
+    let isEnabled: Bool
+    let isExcluded: Bool
+    let onToggle: () -> Void
+    @ViewBuilder var content: Content
+
+    @State private var offset: CGFloat = 0
+    @State private var axis: Axis?
+    @State private var isSwiping = false
+    @State private var isPastThreshold = false
+
+    private let threshold: CGFloat = 72
+
+    var body: some View {
+        ZStack {
+            if offset != 0 {
+                reveal
+            }
+
+            content
+                .opacity(isExcluded ? 0.45 : 1)
+                .allowsHitTesting(!isSwiping)
+                .offset(x: offset)
+                .overlay {
+                    if isEnabled && isExcluded && !isSwiping {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                withAnimation(.snappy(duration: 0.25)) { onToggle() }
+                            }
+                    }
+                }
+        }
+        .clipped()
+        .simultaneousGesture(isEnabled ? drag : nil)
+        .sensoryFeedback(.impact(weight: .light), trigger: isPastThreshold)
+    }
+
+    private var reveal: some View {
+        let progress = min(abs(offset) / threshold, 1)
+        let color: Color = isExcluded ? .green : .gray
+
+        return ZStack(alignment: isExcluded ? .leading : .trailing) {
+            color.opacity(0.25 + 0.35 * progress)
+
+            HStack(spacing: 6) {
+                Image(systemName: isExcluded ? "eye" : "eye.slash")
+                Text(isExcluded ? "Учитывать" : "Не учитывать")
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+            .opacity(0.4 + 0.6 * progress)
+            .scaleEffect(0.9 + 0.1 * progress)
+            .padding(.horizontal, 18)
+        }
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 10)
+            .onChanged { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if axis == nil {
+                    guard abs(dx) > 8 || abs(dy) > 8 else { return }
+                    axis = abs(dx) > abs(dy) ? .horizontal : .vertical
+                }
+                guard axis == .horizontal else { return }
+
+                isSwiping = true
+                // Исключить — влево, вернуть — вправо; в другую сторону строка не идёт.
+                let signed = isExcluded ? max(dx, 0) : min(dx, 0)
+                let magnitude = abs(signed)
+                // За порогом строка тянется с сопротивлением.
+                let eased = magnitude <= threshold ? magnitude : threshold + (magnitude - threshold) * 0.3
+                offset = signed < 0 ? -eased : eased
+                isPastThreshold = magnitude >= threshold
+            }
+            .onEnded { value in
+                let wasHorizontal = axis == .horizontal
+                let dx = value.translation.width
+                let shouldToggle = wasHorizontal
+                    && abs(dx) >= threshold
+                    && ((dx < 0 && !isExcluded) || (dx > 0 && isExcluded))
+
+                withAnimation(.snappy(duration: 0.25)) {
+                    offset = 0
+                    if shouldToggle { onToggle() }
+                }
+                axis = nil
+                isPastThreshold = false
+                // Касание, которым закончился жест, не должно открыть строку.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(250))
+                    isSwiping = false
+                }
+            }
+    }
+}

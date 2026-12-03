@@ -41,6 +41,8 @@ struct AnalyticsView: View {
     @State private var tagGranularityOverride: TagBinGranularity?
 
     @State private var categoryNavigationTarget: String?
+    /// Операции категории или подкатегории из списка категорий.
+    @State private var categoryListTarget: CategoryListTarget?
     /// Свёрнут ли раздел «По дням / неделям / месяцам» (запоминается).
     /// Вид «Динамики»: график, календарь (месяцы в году) или недели. Запоминается.
     @AppStorage("analytics.dynamicsView") private var dynamicsView: DynamicsView = .chart
@@ -133,6 +135,11 @@ struct AnalyticsView: View {
     }
 
     // MARK: - Исключение категорий из метки
+
+    private struct CategoryListTarget: Hashable {
+        let category: String
+        var subcategory: String?
+    }
 
     private static let categoryKeySeparator = "\u{1F}"
 
@@ -478,6 +485,13 @@ struct AnalyticsView: View {
                     pageAnchorDate = snappedAnchorDate(clampAnchorDate(date), scale: selectedScale)
                 }
             }
+        }
+        .navigationDestination(item: $categoryListTarget) { target in
+            TransactionListByCategoryView(
+                categoryTitle: target.category,
+                subcategoryTitle: target.subcategory,
+                scope: report.scope
+            )
         }
         .navigationDestination(item: $categoryNavigationTarget) { categoryTitle in
             TransactionListByCategoryView(
@@ -1751,37 +1765,6 @@ struct AnalyticsView: View {
         }
     }
 
-    /// Смахивание строки справа налево исключает её (серая), обратно — вправо или касанием.
-    private func excludable<Content: View>(
-        _ content: Content,
-        isFilterable: Bool,
-        isExcluded: Bool,
-        toggle: @escaping () -> Void
-    ) -> some View {
-        content
-            .opacity(isExcluded ? 0.45 : 1)
-            .overlay {
-                if isFilterable && isExcluded {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture(perform: toggle)
-                }
-            }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 24)
-                    .onEnded { value in
-                        guard isFilterable else { return }
-                        let dx = value.translation.width
-                        let dy = value.translation.height
-                        // Только заметно горизонтальный жест — вертикальная прокрутка не задевается.
-                        guard abs(dx) > 60, abs(dx) > abs(dy) * 2 else { return }
-                        if (dx < 0 && !isExcluded) || (dx > 0 && isExcluded) {
-                            toggle()
-                        }
-                    }
-            )
-    }
-
     /// Строка категории. Категория с подкатегориями раскрывает их списком
     /// (свёрнуть — тапом по строке), остальные сразу ведут к операциям.
     /// - Parameter share: доля категории во всех расходах периода.
@@ -1796,11 +1779,9 @@ struct AnalyticsView: View {
         let isExcluded = excludedTagCategories.contains(item.category)
         let isExpanded = !collapsedCategories.contains(item.category) && !isExcluded
 
-        excludable(
-            categoryRowBody(item, maxTotal: maxTotal, share: share, scope: scope, isExpanded: isExpanded),
-            isFilterable: isFilterable,
-            isExcluded: isExcluded
-        ) { toggleCategory(item) }
+        SwipeExcludeRow(isEnabled: isFilterable, isExcluded: isExcluded, onToggle: { toggleCategory(item) }) {
+            categoryRowBody(item, maxTotal: maxTotal, share: share, scope: scope, isExpanded: isExpanded)
+        }
 
         if isExpanded && !item.subcategories.isEmpty {
             subcategoryRows(item, scope: scope, isFilterable: isFilterable)
@@ -1817,8 +1798,8 @@ struct AnalyticsView: View {
         isExpanded: Bool
     ) -> some View {
         if item.subcategories.isEmpty {
-            NavigationLink {
-                TransactionListByCategoryView(categoryTitle: item.category, scope: scope)
+            Button {
+                categoryListTarget = CategoryListTarget(category: item.category)
             } label: {
                 categoryRowLabel(item, maxTotal: maxTotal, share: share, accessoryRotation: nil)
             }
@@ -1845,24 +1826,22 @@ struct AnalyticsView: View {
         VStack(spacing: 0) {
             ForEach(item.subcategories) { subcategory in
                 let isExcluded = excludedTagCategories.contains(Self.categoryKey(item.category, subcategory.name))
-                excludable(
-                    NavigationLink {
-                        TransactionListByCategoryView(
-                            categoryTitle: item.category,
-                            subcategoryTitle: subcategory.name,
-                            scope: scope
-                        )
+                SwipeExcludeRow(
+                    isEnabled: isFilterable,
+                    isExcluded: isExcluded,
+                    onToggle: { toggleSubcategory(subcategory, in: item) }
+                ) {
+                    Button {
+                        categoryListTarget = CategoryListTarget(category: item.category, subcategory: subcategory.name)
                     } label: {
                         subcategoryRow(subcategory, in: item)
                     }
-                    .buttonStyle(SettingsPressStyle()),
-                    isFilterable: isFilterable,
-                    isExcluded: isExcluded
-                ) { toggleSubcategory(subcategory, in: item) }
+                    .buttonStyle(SettingsPressStyle())
+                }
             }
 
-            NavigationLink {
-                TransactionListByCategoryView(categoryTitle: item.category, scope: scope)
+            Button {
+                categoryListTarget = CategoryListTarget(category: item.category)
             } label: {
                 HStack(spacing: 4) {
                     Text("Все операции категории")
