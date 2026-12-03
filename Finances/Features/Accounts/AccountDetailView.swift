@@ -13,6 +13,7 @@ struct AccountDetailView: View {
     let account: Account
 
     @Environment(\.modelContext) private var modelContext
+    @State private var isReconciling = false
 
     @AllTransactions
     private var allTransactions: [Transaction]
@@ -42,6 +43,14 @@ struct AccountDetailView: View {
                 if let note = account.note, !note.isEmpty {
                     detailRow(title: "Заметка", value: note)
                 }
+
+                if account.type == .cash {
+                    Button {
+                        isReconciling = true
+                    } label: {
+                        Label("Сверить остаток", systemImage: "checkmark.arrow.trianglehead.counterclockwise")
+                    }
+                }
             }
 
             Section("Операции") {
@@ -58,6 +67,9 @@ struct AccountDetailView: View {
                     }
                 }
             }
+        }
+        .sheet(isPresented: $isReconciling) {
+            CashReconciliationView(account: account, appBalance: balance)
         }
         .navigationTitle(account.name)
         .navigationBarTitleDisplayMode(.inline)
