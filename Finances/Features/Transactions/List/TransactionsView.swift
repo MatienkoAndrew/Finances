@@ -550,6 +550,9 @@ struct TransactionsView: View {
 
             try modelContext.save()
 
+            // Отмена снятия или комиссии из выписки гасит свою операцию.
+            BankCancellationSync.run(context: modelContext)
+
             // Курсы на даты из выписки, которых ещё нет, — догрузятся и пересчитают рубли.
             Task { await ExchangeRateSync.shared.run(context: modelContext) }
 

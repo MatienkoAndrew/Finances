@@ -85,6 +85,8 @@ struct RootTabView: View {
             // «Другое» и пустые категории — по правилам, истории выбора и словарю мерчантов.
             AutoCategorizationSync.run(context: modelContext)
             ExchangeRateDifferenceCategorySync.run(context: modelContext)
+            // Отмены снятия наличных и комиссий банком гасят свои операции.
+            BankCancellationSync.run(context: modelContext)
             // Копии меток с одинаковым именем (например, от двойного касания).
             TransactionTagSync.removeDuplicates(context: modelContext)
         }
