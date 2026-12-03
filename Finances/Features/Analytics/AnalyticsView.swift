@@ -612,12 +612,12 @@ struct AnalyticsView: View {
         let snapshot = report.snapshot
         let color = tagColor(tag)
         // Дни — дни пребывания (заранее купленный билет не растягивает поездку).
-        // Среднее в день — как в «Динамике»: все траты метки на все дни её
-        // периода, вместе с днями покупки билетов и броней.
+        // Среднее в день — только по датам пребывания (до сегодня): траты в эти
+        // дни ÷ эти дни. Билет, купленный за месяц, среднее не размывает.
         let trip = report.tripStats
         let days = trip?.stayDays ?? tagPeriodDays(snapshot)
         let periodDays = tagPeriodDays(snapshot)
-        let perDay = periodDays > 0 ? snapshot.totalExpensesRub / Double(periodDays) : 0
+        let perDay = trip?.perDayOnSite ?? (periodDays > 0 ? snapshot.totalExpensesRub / Double(periodDays) : 0)
 
         return VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 12) {
