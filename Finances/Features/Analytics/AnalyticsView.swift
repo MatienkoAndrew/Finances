@@ -742,6 +742,16 @@ struct AnalyticsView: View {
                 AnalyticsMetricTile(value: "\(days)", title: daysWord(days))
             }
 
+            let pendingCount = allTransactions.reduce(0) { $0 + ($1.isTagPending(tag.name) ? 1 : 0) }
+            if pendingCount > 0 {
+                NavigationLink {
+                    TagReviewView(tag: tag)
+                } label: {
+                    reviewLinkLabel(count: pendingCount)
+                }
+                .buttonStyle(.plain)
+            }
+
             NavigationLink {
                 TransactionListByKindView(
                     kind: .expense,
@@ -971,6 +981,28 @@ struct AnalyticsView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contentShape(Rectangle())
+    }
+
+    /// «На рассмотрении: N» — расходы за даты поездки не в её валюте, ждут решения.
+    private func reviewLinkLabel(count: Int) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "questionmark.circle.fill")
+                .foregroundStyle(.orange)
+            Text("На рассмотрении: \(count)")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+            Spacer()
+            Text("Разобрать")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.orange)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(Rectangle())
     }
 
