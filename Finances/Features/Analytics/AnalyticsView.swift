@@ -988,9 +988,22 @@ struct AnalyticsView: View {
         selectedMode == .time ? selectedScale == .year : report.tagGranularity == .monthly
     }
 
+    /// Среднее в день у метки — только по датам пребывания (как в карточке метки):
+    /// билет, купленный за месяц, его не размывает. Для недель и месяцев не нужно.
+    private func tagOnSiteAverage(_ report: Report) -> Double? {
+        guard selectedMode == .tags, report.tagGranularity == .daily else { return nil }
+        return report.tripStats?.perDayOnSite
+    }
+
     /// Среднее над календарём и неделями — как над графиком.
     private func dynamicsAverage(_ report: Report) -> some View {
         let snapshot = report.snapshot
+        let onSite = tagOnSiteAverage(report)
+        let average = onSite ?? snapshot.averageExpensePerBin
+        // Среднее по дням пребывания — подпись с датами метки, а не с днями покупки билетов.
+        let subtitle = onSite != nil && selectedTag != nil
+            ? tagPeriodLine(for: selectedTag!, snapshot: snapshot)
+            : snapshot.page.displayTitle
         let title = selectedMode == .time
             ? selectedScale.averageTitle
             : (report.tagGranularity?.averageTitle ?? "СРЕДНЕЕ")
@@ -998,11 +1011,11 @@ struct AnalyticsView: View {
             Text(title)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-            Text(TagFormatting.rub(snapshot.averageExpensePerBin))
+            Text(TagFormatting.rub(average))
                 .font(.title.weight(.bold))
                 .monospacedDigit()
                 .contentTransition(.numericText())
-            Text(snapshot.page.displayTitle)
+            Text(subtitle)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
@@ -1094,7 +1107,10 @@ struct AnalyticsView: View {
                         bars: bars,
                         domain: first.date..<pageEnd,
                         averageTitle: report.tagGranularity?.averageTitle ?? "СРЕДНЕЕ",
-                        rangeTitle: snapshot.page.displayTitle,
+                        rangeTitle: tagOnSiteAverage(report) != nil && selectedTag != nil
+                            ? tagPeriodLine(for: selectedTag!, snapshot: snapshot)
+                            : snapshot.page.displayTitle,
+                        averageOverride: tagOnSiteAverage(report),
                         axisLabels: points.map(\.axisLabel),
                         tint: selectedTag.map(tagColor) ?? .red
                     )

@@ -152,6 +152,8 @@ struct ExpenseBarChart: View {
     let averageTitle: String
     /// Подпись периода под средним (для статичного графика).
     let rangeTitle: String?
+    /// Готовое среднее вместо расчёта по столбикам (у метки — по дням пребывания).
+    let averageOverride: Double?
     let tint: Color
     let timeline: ExpenseChartTimeline?
 
@@ -176,6 +178,7 @@ struct ExpenseBarChart: View {
         domain: Range<Date>,
         averageTitle: String,
         rangeTitle: String? = nil,
+        averageOverride: Double? = nil,
         axisLabels: [String] = [],
         tint: Color = .red,
         timeline: ExpenseChartTimeline? = nil
@@ -184,6 +187,7 @@ struct ExpenseBarChart: View {
         self.domain = domain
         self.averageTitle = averageTitle
         self.rangeTitle = rangeTitle
+        self.averageOverride = averageOverride
         self.tint = tint
         self.timeline = timeline
 
@@ -204,7 +208,7 @@ struct ExpenseBarChart: View {
         let summary = stats(in: window)
 
         VStack(alignment: .leading, spacing: 10) {
-            header(average: summary.average, window: window, selected: selected)
+            header(average: averageOverride ?? summary.average, window: window, selected: selected)
 
             chart(selected: selected, yMax: summary.yMax, near: window)
                 .animation(.easeOut(duration: 0.2), value: summary.yMax)
