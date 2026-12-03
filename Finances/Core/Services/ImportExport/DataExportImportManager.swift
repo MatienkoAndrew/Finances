@@ -245,7 +245,8 @@ final class DataExportImportManager {
                 typeRaw: exported.typeRaw,
                 note: exported.note,
                 isArchived: exported.isArchived,
-                createdAt: exported.createdAt
+                createdAt: exported.createdAt,
+                creditLimit: exported.creditLimit
             )
             modelContext.insert(account)
             byKey[accountKey] = account
@@ -441,6 +442,8 @@ struct ExportableAccount: Codable {
     let note: String?
     let isArchived: Bool
     let createdAt: Date
+    /// Optional — копии, сделанные до появления лимита, читаются как раньше.
+    let creditLimit: Double?
 
     init(from account: Account, id: String) {
         self.id = id
@@ -450,6 +453,7 @@ struct ExportableAccount: Codable {
         self.note = account.note
         self.isArchived = account.isArchived
         self.createdAt = account.createdAt
+        self.creditLimit = account.creditLimit
     }
 }
 
