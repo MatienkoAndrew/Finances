@@ -47,14 +47,16 @@ struct AccountRowView: View {
                     let available = limit - debt
 
                     Text(formattedAmount(available, currency: account.currencyCode))
-                        .font(.headline)
+                        .font(.title3.bold())
                         .foregroundStyle(balanceColor(available))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
 
-                    Text("долг \(formattedAmount(debt, currency: "")) · лимит \(formattedAmount(limit, currency: ""))")
+                    Text("долг: \(formattedAmount(debt, currency: account.currencyCode))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                        .minimumScaleFactor(0.8)
                 } else {
                     plainBalance
                 }
