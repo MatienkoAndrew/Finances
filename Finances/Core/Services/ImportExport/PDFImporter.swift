@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import PDFKit
 
 nonisolated enum PDFImporterError: LocalizedError {
     case failedToAccessFile
@@ -21,7 +22,46 @@ nonisolated enum PDFImporterError: LocalizedError {
     }
 }
 
+/// Что оказалось в PDF: выписка Kaspi Gold или справка Т-Банка.
+nonisolated enum ImportedStatement {
+    case kaspi(KaspiStatement)
+    case tbank(TBankStatement)
+}
+
 enum PDFImporter {
+    /// Определяет банк по первой странице и разбирает выписку. Медленная часть импорта —
+    /// вызывать вне главного потока.
+    nonisolated static func readAnyStatement(
+        from url: URL,
+        progress: ((Double) -> Void)? = nil
+    ) throws -> ImportedStatement {
+        let didAccess = url.startAccessingSecurityScopedResource()
+        defer {
+            if didAccess {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        guard let document = PDFDocument(url: url) else {
+            throw PDFImporterError.failedToReadPDF
+        }
+
+        if let firstPage = document.page(at: 0)?.string, TBankStatementParser.isTBank(firstPage: firstPage) {
+            var pageTexts: [String] = []
+            for index in 0..<document.pageCount {
+                pageTexts.append(document.page(at: index)?.string ?? "")
+                progress?(Double(index + 1) / Double(document.pageCount))
+            }
+            guard let statement = TBankStatementParser.parse(pageTexts: pageTexts) else {
+                throw PDFImporterError.failedToReadPDF
+            }
+            return .tbank(statement)
+        }
+
+        let lines = try PDFLayoutTextExtractor.extractLines(from: url, progress: progress)
+        return .kaspi(KaspiStatementParser.parse(lines: lines))
+    }
+
     /// Сколько последних дней периода выписки считаются «в обработке».
     /// Для валютных операций Kaspi показывает там предварительную сумму в тенге,
     /// а в следующей выписке — окончательную (разница — единицы и десятки тенге).
@@ -422,7 +462,7 @@ enum PDFImporter {
 
     /// Возвраты из выписки привязываются к покупке, если она однозначна:
     /// тот же магазин и валюта, сумма не меньше возврата, за полгода до него.
-    private static func linkRefunds(_ newTransactions: [Transaction], existing: [Transaction]) {
+    static func linkRefunds(_ newTransactions: [Transaction], existing: [Transaction]) {
         let refunds = newTransactions.filter { $0.isRefund && $0.refundOfLinkKey == nil }
         guard let earliestRefund = refunds.map(\.date).min(),
               let latestRefund = refunds.map(\.date).max() else { return }
@@ -479,7 +519,7 @@ enum PDFImporter {
         context.rubRates.rubAmount(amount: amount, currencyCode: currencyCode, on: date)
     }
 
-    private static func resolveOrCreateCashAccount(
+    static func resolveOrCreateCashAccount(
         currencyCode: String,
         accounts: inout [Account],
         accountsToCreate: inout [Account]
