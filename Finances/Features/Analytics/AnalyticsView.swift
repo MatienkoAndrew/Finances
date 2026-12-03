@@ -43,6 +43,8 @@ struct AnalyticsView: View {
     @State private var categoryNavigationTarget: String?
     /// Операции категории или подкатегории из списка категорий.
     @State private var categoryListTarget: CategoryListTarget?
+    /// Когда строку категории смахнули в последний раз (см. `SwipeExcludeRow`).
+    @State private var lastRowSwipe: Date = .distantPast
     /// Свёрнут ли раздел «По дням / неделям / месяцам» (запоминается).
     /// Вид «Динамики»: график, календарь (месяцы в году) или недели. Запоминается.
     @AppStorage("analytics.dynamicsView") private var dynamicsView: DynamicsView = .chart
@@ -135,6 +137,12 @@ struct AnalyticsView: View {
     }
 
     // MARK: - Исключение категорий из метки
+
+    /// Действие строки категории — не сразу после смахивания, которое кнопка приняла за нажатие.
+    private func rowTap(_ action: () -> Void) {
+        guard Date.now.timeIntervalSince(lastRowSwipe) > 0.4 else { return }
+        action()
+    }
 
     private struct CategoryListTarget: Hashable {
         let category: String
@@ -1779,7 +1787,12 @@ struct AnalyticsView: View {
         let isExcluded = excludedTagCategories.contains(item.category)
         let isExpanded = !collapsedCategories.contains(item.category) && !isExcluded
 
-        SwipeExcludeRow(isEnabled: isFilterable, isExcluded: isExcluded, onToggle: { toggleCategory(item) }) {
+        SwipeExcludeRow(
+            isEnabled: isFilterable,
+            isExcluded: isExcluded,
+            onToggle: { toggleCategory(item) },
+            lastSwipe: $lastRowSwipe
+        ) {
             categoryRowBody(item, maxTotal: maxTotal, share: share, scope: scope, isExpanded: isExpanded)
         }
 
@@ -1799,18 +1812,20 @@ struct AnalyticsView: View {
     ) -> some View {
         if item.subcategories.isEmpty {
             Button {
-                categoryListTarget = CategoryListTarget(category: item.category)
+                rowTap { categoryListTarget = CategoryListTarget(category: item.category) }
             } label: {
                 categoryRowLabel(item, maxTotal: maxTotal, share: share, accessoryRotation: nil)
             }
             .buttonStyle(SettingsPressStyle())
         } else {
             Button {
-                withAnimation(.snappy(duration: 0.25)) {
-                    if isExpanded {
-                        collapsedCategories.insert(item.category)
-                    } else {
-                        collapsedCategories.remove(item.category)
+                rowTap {
+                    withAnimation(.snappy(duration: 0.25)) {
+                        if isExpanded {
+                            collapsedCategories.insert(item.category)
+                        } else {
+                            collapsedCategories.remove(item.category)
+                        }
                     }
                 }
             } label: {
@@ -1829,10 +1844,11 @@ struct AnalyticsView: View {
                 SwipeExcludeRow(
                     isEnabled: isFilterable,
                     isExcluded: isExcluded,
-                    onToggle: { toggleSubcategory(subcategory, in: item) }
+                    onToggle: { toggleSubcategory(subcategory, in: item) },
+                    lastSwipe: $lastRowSwipe
                 ) {
                     Button {
-                        categoryListTarget = CategoryListTarget(category: item.category, subcategory: subcategory.name)
+                        rowTap { categoryListTarget = CategoryListTarget(category: item.category, subcategory: subcategory.name) }
                     } label: {
                         subcategoryRow(subcategory, in: item)
                     }
