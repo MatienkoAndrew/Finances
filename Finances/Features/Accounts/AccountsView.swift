@@ -43,11 +43,16 @@ struct AccountsView: View {
     }
 
     private var activeAccounts: [Account] {
-        accounts.filter { !$0.isArchived && !hiddenKeys.contains(Self.filterKey($0)) }
+        accounts.filter { !$0.isArchived }
     }
 
     private var archivedAccounts: [Account] {
-        accounts.filter { $0.isArchived && !hiddenKeys.contains(Self.filterKey($0)) }
+        accounts.filter(\.isArchived)
+    }
+
+    /// Счёт не входит в «Всего в рублях» — сняли в фильтре.
+    private func isExcludedFromTotal(_ account: Account) -> Bool {
+        hiddenKeys.contains(Self.filterKey(account))
     }
 
     /// Стабильный ключ счёта для хранения фильтра (идентификатор SwiftData для этого не годится).
@@ -62,10 +67,8 @@ struct AccountsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if accounts.filter({ !$0.isArchived }).isEmpty {
+                    if activeAccounts.isEmpty {
                         emptyState
-                    } else if activeAccounts.isEmpty && archivedAccounts.isEmpty {
-                        allHiddenState
                     } else {
                         totalCard(balances, rubRates: rubRates)
 
@@ -135,6 +138,7 @@ struct AccountsView: View {
                             rubRates: rubRates
                         )
                     )
+                    .opacity(isExcludedFromTotal(account) ? 0.45 : 1)
                 }
                 .buttonStyle(.plain)
             }
@@ -159,7 +163,7 @@ struct AccountsView: View {
                             rubRates: rubRates
                         )
                     )
-                    .opacity(0.7)
+                    .opacity(isExcludedFromTotal(account) ? 0.4 : 0.7)
                 }
                 .buttonStyle(.plain)
             }
@@ -179,7 +183,7 @@ struct AccountsView: View {
     private func totalCard(_ balances: [PersistentIdentifier: Double], rubRates: RubRateTable) -> some View {
         var total = 0.0
         var skipped: [String] = []
-        for account in activeAccounts {
+        for account in activeAccounts where !isExcludedFromTotal(account) {
             let balance = balances[account.persistentModelID] ?? 0
             let code = CurrencyDisplay.normalizedCode(from: account.currencyCode)
             if code == "RUB" {
@@ -201,7 +205,7 @@ struct AccountsView: View {
                 .foregroundStyle(total < 0 ? .red : .primary)
 
             if isFiltered {
-                Text("Выбрано счетов: \(activeAccounts.count) из \(accounts.filter { !$0.isArchived }.count)")
+                Text("В итоге: \(activeAccounts.filter { !isExcludedFromTotal($0) }.count) из \(activeAccounts.count) счетов")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -235,20 +239,6 @@ struct AccountsView: View {
         return "\(sign)\(number) ₽"
     }
 
-    private var allHiddenState: some View {
-        VStack(spacing: 12) {
-            Text("Все счета скрыты фильтром")
-                .font(.headline)
-
-            Button("Показать все") {
-                hiddenKeysRaw = ""
-            }
-            .buttonStyle(.borderedProminent)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 40)
-    }
-
     private var emptyState: some View {
         VStack(spacing: 12) {
             Image(systemName: "wallet.bifold")
@@ -274,8 +264,8 @@ struct AccountsView: View {
 }
 
 
-/// Какие счета показывать на экране «Счета»: список и итог «Всего в рублях» считаются
-/// только по выбранным.
+/// Какие счета входят в «Всего в рублях». Остальные остаются в списке, но серыми
+/// и в итог не идут.
 private struct AccountsFilterSheet: View {
     let accounts: [Account]
     @Binding var hiddenKeysRaw: String
