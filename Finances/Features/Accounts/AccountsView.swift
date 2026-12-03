@@ -310,6 +310,7 @@ struct AccountsView: View {
 
     private func beginDrag(key: String, in shown: [Account]) {
         let keys = shown.map(Self.filterKey)
+        lastRowSwipe = .now
         reorderKeys = keys
         draggingKey = key
         dragStartIndex = keys.firstIndex(of: key) ?? 0
@@ -318,6 +319,7 @@ struct AccountsView: View {
 
     private func updateDrag(translation: CGFloat, key: String) {
         guard var keys = reorderKeys, let current = keys.firstIndex(of: key) else { return }
+        lastRowSwipe = .now
         dragTranslation = translation
 
         let pitch = rowHeight + rowSpacing
@@ -332,6 +334,8 @@ struct AccountsView: View {
     }
 
     private func endDrag(ordered: [Account]) {
+        // Кнопка карточки отпускается внутри неё и после перетаскивания — это не нажатие.
+        lastRowSwipe = .now
         defer {
             withAnimation(.snappy(duration: 0.25)) {
                 draggingKey = nil
