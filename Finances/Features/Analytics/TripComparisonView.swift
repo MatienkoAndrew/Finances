@@ -51,12 +51,12 @@ struct TripComparisonView: View {
                 Section {
                     header(first, second)
                     metricRow("Полная стоимость", firstStats?.totalRub, secondStats?.totalRub)
-                    metricRow("В день на месте", firstStats?.perDayOnSite, secondStats?.perDayOnSite)
+                    metricRow("В день", firstStats?.perDay, secondStats?.perDay)
                     daysRow(firstStats, secondStats)
                     metricRow("На месте", firstStats?.onSiteRub, secondStats?.onSiteRub)
                     metricRow("До поездки", firstStats?.beforeRub, secondStats?.beforeRub)
                 } footer: {
-                    Text("Билеты и брони, купленные заранее, входят в полную стоимость, а траты в день считаются только за дни пребывания.")
+                    Text("Билеты и брони, купленные заранее, входят и в полную стоимость, и в среднее в день: все траты делятся на дни, проведённые на месте.")
                 }
 
                 let rows = categoryRows(firstStats, secondStats)

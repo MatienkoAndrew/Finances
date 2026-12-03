@@ -669,12 +669,12 @@ struct AnalyticsView: View {
         let snapshot = report.snapshot
         let color = tagColor(tag)
         // Дни — дни пребывания (заранее купленный билет не растягивает поездку).
-        // Среднее в день — только по датам пребывания (до сегодня): траты в эти
-        // дни ÷ эти дни. Билет, купленный за месяц, среднее не размывает.
+        // Среднее в день — все траты метки (включая билет, купленный за месяц до поездки)
+        // ÷ фактические дни на месте (до сегодня).
         let trip = report.tripStats
         let days = trip?.stayDays ?? tagPeriodDays(snapshot)
         let periodDays = tagPeriodDays(snapshot)
-        let perDay = trip?.perDayOnSite ?? (periodDays > 0 ? snapshot.totalExpensesRub / Double(periodDays) : 0)
+        let perDay = trip?.perDay ?? (periodDays > 0 ? snapshot.totalExpensesRub / Double(periodDays) : 0)
 
         return VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 12) {
@@ -1081,11 +1081,11 @@ struct AnalyticsView: View {
         selectedMode == .time ? selectedScale == .year : report.tagGranularity == .monthly
     }
 
-    /// Среднее в день у метки — только по датам пребывания (как в карточке метки):
-    /// билет, купленный за месяц, его не размывает. Для недель и месяцев не нужно.
+    /// Среднее в день у метки — как в карточке метки: все траты ÷ дни на месте.
+    /// Для недель и месяцев не нужно.
     private func tagOnSiteAverage(_ report: Report) -> Double? {
         guard selectedMode == .tags, report.tagGranularity == .daily else { return nil }
-        return report.tripStats?.perDayOnSite
+        return report.tripStats?.perDay
     }
 
     /// Среднее над календарём и неделями — как над графиком.

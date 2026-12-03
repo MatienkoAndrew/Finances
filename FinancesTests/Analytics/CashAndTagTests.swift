@@ -233,7 +233,7 @@ struct TagCategoryFilterTests {
 // MARK: - Среднее по датам пребывания
 
 @MainActor
-@Suite("Среднее в день по датам пребывания (метка)")
+@Suite("Среднее в день: все траты метки ÷ дни на месте")
 struct TripAverageTests {
     private let env: BankTestEnvironment
     private let account: Account
@@ -255,8 +255,8 @@ struct TripAverageTests {
         return TripStats.make(tag: tag, transactions: list, settings: nil, trackedRates: [], folded: ExchangeRateDifferenceMatcher.fold(list))
     }
 
-    @Test("Билет за месяц до отпуска не размывает среднее: считаются только дни пребывания")
-    func ticketDoesNotDilute() throws {
+    @Test("Билет за месяц до отпуска входит в среднее; делится на дни на месте, а не на весь период")
+    func ticketCountsAndDaysAreOnSite() throws {
         let tag = TransactionTag(name: "Поездка", startDate: moscowDate("10.01.2026", "12:00"), endDate: moscowDate("11.01.2026", "12:00"))
         spend(30_000, on: "10.12.2025", category: "Транспорт")  // билет за месяц
         spend(1_000, on: "10.01.2026")
@@ -265,10 +265,10 @@ struct TripAverageTests {
         let stats = try #require(tripStats(for: tag))
         #expect(stats.stayDays == 2)
         #expect(abs(stats.onSiteRub - 4_000) < 0.01 && abs(stats.beforeRub - 30_000) < 0.01)
-        #expect(abs(stats.perDayOnSite - 2_000) < 0.01)
         #expect(abs(stats.totalRub - 34_000) < 0.01)
-        // Если бы делили на весь период (с билетом), было бы около 1 000 — это и есть регресс.
-        #expect(stats.perDayOnSite > 1_500)
+        // 34 000 ÷ 2 дня на месте. Если бы делили на весь период с билетом (~33 дня), вышло бы ~1 000.
+        #expect(abs(stats.perDay - 17_000) < 0.01)
+        #expect(stats.perDay > 10_000)
     }
 
     @Test("Отпуск ещё идёт: считаются дни до сегодняшнего, а не весь заявленный период")
@@ -285,7 +285,7 @@ struct TripAverageTests {
 
         let stats = try #require(tripStats(for: tag))
         #expect(stats.stayDays == 2)
-        #expect(abs(stats.perDayOnSite - 1_000) < 0.01)
+        #expect(abs(stats.perDay - 1_000) < 0.01)
     }
 
     @Test("Один день отпуска: среднее равно сумме этого дня")
@@ -293,7 +293,7 @@ struct TripAverageTests {
         let tag = TransactionTag(name: "Поездка", startDate: moscowDate("10.01.2026", "12:00"), endDate: moscowDate("10.01.2026", "12:00"))
         spend(777, on: "10.01.2026")
         let stats = try #require(tripStats(for: tag))
-        #expect(stats.stayDays == 1 && abs(stats.perDayOnSite - 777) < 0.01)
+        #expect(stats.stayDays == 1 && abs(stats.perDay - 777) < 0.01)
     }
 
     @Test("Метка начинается в будущем и без операций: статистики нет, без падения")
@@ -310,11 +310,11 @@ struct TripAverageTests {
         spend(600, on: "12.01.2026")
         let stats = try #require(tripStats(for: tag))
         #expect(stats.stayDays == 3)
-        #expect(abs(stats.perDayOnSite - 400) < 0.01)
+        #expect(abs(stats.perDay - 400) < 0.01)
     }
 
-    @Test("Траты после окончания (поздние списания) в среднее не входят")
-    func afterTripNotCounted() throws {
+    @Test("Поздние списания после окончания входят в среднее — это траты метки")
+    func afterTripCounted() throws {
         let tag = TransactionTag(name: "Поездка", startDate: moscowDate("10.01.2026", "12:00"), endDate: moscowDate("11.01.2026", "12:00"))
         spend(2_000, on: "10.01.2026")
         spend(2_000, on: "11.01.2026")
@@ -322,21 +322,35 @@ struct TripAverageTests {
 
         let stats = try #require(tripStats(for: tag))
         #expect(abs(stats.afterRub - 5_000) < 0.01)
-        #expect(abs(stats.perDayOnSite - 2_000) < 0.01)
+        #expect(abs(stats.perDay - 4_500) < 0.01)
     }
 
-    @Test("Фильтр категорий меняет среднее: без самолёта среднее по дням пребывания не страдает от билета на месте")
+    @Test("Исключили билет, купленный до поездки, — среднее в день падает")
+    func excludingPreTripTicketChangesAverage() throws {
+        let tag = TransactionTag(name: "Поездка", startDate: moscowDate("10.01.2026", "12:00"), endDate: moscowDate("11.01.2026", "12:00"))
+        spend(30_000, on: "10.12.2025", category: "Транспорт")
+        spend(1_000, on: "10.01.2026")
+
+        let withTicket = try #require(tripStats(for: tag))
+        #expect(abs(withTicket.perDay - 15_500) < 0.01)
+
+        let kept = TagCategoryFilter.apply(["Транспорт"], to: env.transactions)
+        let withoutTicket = try #require(tripStats(for: tag, transactions: kept))
+        #expect(abs(withoutTicket.perDay - 500) < 0.01)
+    }
+
+    @Test("Фильтр категорий меняет среднее: без перелёта внутри поездки среднее падает")
     func filterChangesAverage() throws {
         let tag = TransactionTag(name: "Поездка", startDate: moscowDate("10.01.2026", "12:00"), endDate: moscowDate("11.01.2026", "12:00"))
         spend(1_000, on: "10.01.2026")
         spend(9_000, on: "11.01.2026", category: "Транспорт")  // перелёт внутри поездки
 
         let withAll = try #require(tripStats(for: tag))
-        #expect(abs(withAll.perDayOnSite - 5_000) < 0.01)
+        #expect(abs(withAll.perDay - 5_000) < 0.01)
 
         let kept = TagCategoryFilter.apply(["Транспорт"], to: env.transactions)
         let without = try #require(tripStats(for: tag, transactions: kept))
-        #expect(abs(without.perDayOnSite - 500) < 0.01)
+        #expect(abs(without.perDay - 500) < 0.01)
         #expect(abs(withAll.totalRub - without.totalRub - 9_000) < 0.01)
     }
 }
