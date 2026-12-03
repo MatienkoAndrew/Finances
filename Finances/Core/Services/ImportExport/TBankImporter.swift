@@ -304,12 +304,32 @@ enum TBankImporter {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TBankStatementParser.moscow
         guard let cutoff = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: balanceDate)),
-              let earliest = realOperations.map(\.date).min(),
               // Остаток указан на дату выписки: если в счёте есть операции позже, сверять не с чем.
               realOperations.allSatisfy({ $0.date < cutoff }) else { return nil }
 
+        return try setBalance(account: account, to: closing, context: context)
+    }
+
+    /// Доводит баланс счёта до `target` операцией «Начальный остаток Т-Банк» — переводом
+    /// извне перед самой ранней операцией счёта (в аналитику такие переводы не попадают).
+    /// Повторный вызов поправляет ту же операцию.
+    /// - Returns: на сколько поправлен баланс; nil — править было нечего.
+    @discardableResult
+    static func setBalance(account: Account, to target: Double, context: ModelContext) throws -> Double? {
+        let all = try AllTransactionsFetch.all(in: context)
+        let accountID = account.persistentModelID
+
+        let ownTransactions = all.filter {
+            $0.fromAccount?.persistentModelID == accountID || $0.toAccount?.persistentModelID == accountID
+        }
+        let existingAdjustment = ownTransactions.first { $0.kind == .transfer && $0.details == balanceAdjustmentDetails }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TBankStatementParser.moscow
+        let earliest = ownTransactions.filter { $0 !== existingAdjustment }.map(\.date).min() ?? Date()
+
         let appBalance = AccountBalanceCalculator.balance(for: account, transactions: ownTransactions)
-        let difference = ((closing - appBalance) * 100).rounded() / 100
+        let difference = ((target - appBalance) * 100).rounded() / 100
         guard abs(difference) >= 0.005 else { return nil }
 
         let currentValue = existingAdjustment.map { $0.toAccount?.persistentModelID == accountID ? $0.amount : -$0.amount } ?? 0
@@ -326,7 +346,7 @@ enum TBankImporter {
                 amount: 0,
                 currencyCode: "RUB",
                 details: balanceAdjustmentDetails,
-                note: "Выровнено по выписке Т-Банка"
+                note: "Выровнено по данным Т-Банка"
             )
             context.insert(adjustment)
         }
