@@ -14,6 +14,15 @@ struct AccountDetailView: View {
 
     @Environment(\.modelContext) private var modelContext
     @State private var isReconciling = false
+    @State private var isAligningTBank = false
+
+    private var isTBankAccount: Bool {
+        account.note?.hasPrefix("Т-Банк") == true
+    }
+
+    private var isTBankCredit: Bool {
+        isTBankAccount && account.name.localizedCaseInsensitiveContains("кредит")
+    }
 
     @AllTransactions
     private var allTransactions: [Transaction]
@@ -44,6 +53,14 @@ struct AccountDetailView: View {
                     detailRow(title: "Заметка", value: note)
                 }
 
+                if isTBankAccount {
+                    Button {
+                        isAligningTBank = true
+                    } label: {
+                        Label(isTBankCredit ? "Сверить долг" : "Сверить баланс", systemImage: "checkmark.arrow.trianglehead.counterclockwise")
+                    }
+                }
+
                 if account.type == .cash {
                     Button {
                         isReconciling = true
@@ -67,6 +84,9 @@ struct AccountDetailView: View {
                     }
                 }
             }
+        }
+        .sheet(isPresented: $isAligningTBank) {
+            TBankBalanceView(account: account, appBalance: balance, isCredit: isTBankCredit)
         }
         .sheet(isPresented: $isReconciling) {
             CashReconciliationView(account: account, appBalance: balance)
