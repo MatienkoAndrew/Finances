@@ -47,6 +47,10 @@ struct AnalyticsView: View {
     /// Вид графика по категориям (выбор запоминается между запусками).
     @AppStorage("analytics.categoryChartStyle") private var categoryChartStyle: CategoryChartStyle = .bars
     /// Порядок строк в списке категорий (запоминается).
+    /// Исключённые из метки категории («Транспорт») и подкатегории («Транспорт␟Самолёт»).
+    /// Не запоминается: сбрасывается при смене метки и выходе с экрана.
+    @State private var excludedTagCategories: Set<String> = []
+
     @State private var isShowingPeriodPicker = false
 
     /// Самый ранний год с операциями — граница выбора месяца.
@@ -123,6 +127,25 @@ struct AnalyticsView: View {
         var coverageNote: String? = nil
         /// Цифры поездки: полная стоимость и траты в день за дни пребывания (режим меток).
         var tripStats: TripStats? = nil
+        /// Категории метки целиком, вместе с исключёнными, — чтобы их можно было вернуть.
+        /// Пусто, пока ничего не исключено.
+        var allCategoryTotals: [AnalyticsCategoryTotal] = []
+    }
+
+    // MARK: - Исключение категорий из метки
+
+    private static let categoryKeySeparator = "\u{1F}"
+
+    private static func categoryKey(_ category: String, _ subcategory: String? = nil) -> String {
+        subcategory.map { category + categoryKeySeparator + $0 } ?? category
+    }
+
+    private static func isExcluded(_ transaction: Transaction, in excluded: Set<String>) -> Bool {
+        guard !excluded.isEmpty else { return false }
+        let category = CategoryTotalsAccumulator.categoryName(of: transaction)
+        if excluded.contains(category) { return true }
+        guard let sub = CategoryTotalsAccumulator.subcategoryName(of: transaction) else { return false }
+        return excluded.contains(categoryKey(category, sub))
     }
 
     private func coverageNote(for page: AnalyticsPeriodPage) -> String? {
@@ -212,7 +235,10 @@ struct AnalyticsView: View {
                 )
             }
 
-            let tagged = index.tagged(tag.name)
+            let allTagged = index.tagged(tag.name)
+            let excluded = excludedTagCategories
+            // Всё в отчёте метки — суммы, график, среднее, список операций — без исключённых.
+            let tagged = excluded.isEmpty ? allTagged : allTagged.filter { !Self.isExcluded($0, in: excluded) }
             let available = TagAnalyticsBuilder.availableGranularities(for: tag, taggedTransactions: tagged)
             let granularity: TagBinGranularity?
             if dynamicsView == .weeks {
@@ -247,6 +273,14 @@ struct AnalyticsView: View {
 
             // В режиме Tags строим снапшот по эффективному периоду метки
             // (без пустых дней до/после) с авто-гранулярностью бинов.
+            let fullSnapshot: AnalyticsSnapshot? = excluded.isEmpty ? nil : TagAnalyticsBuilder.buildSnapshot(
+                tag: tag,
+                transactions: allTagged,
+                settings: settings,
+                trackedRates: trackedRates,
+                granularity: granularity,
+                folded: folded
+            )
             return Report(
                 snapshot: TagAnalyticsBuilder.buildSnapshot(
                     tag: tag,
@@ -260,7 +294,7 @@ struct AnalyticsView: View {
                 timeline: nil,
                 tagGranularity: granularity,
                 availableTagGranularities: available,
-                scope: tagScope(for: tag, taggedTransactions: tagged),
+                scope: tagScope(for: tag, taggedTransactions: tagged, excluded: excluded),
                 tagDailyTotals: dailyTotals,
                 tripStats: TripStats.make(
                     tag: tag,
@@ -268,7 +302,8 @@ struct AnalyticsView: View {
                     settings: settings,
                     trackedRates: trackedRates,
                     folded: folded
-                )
+                ),
+                allCategoryTotals: fullSnapshot?.categoryTotals ?? []
             )
         }
     }
@@ -328,7 +363,11 @@ struct AnalyticsView: View {
     /// В режиме меток drill-down должен показывать ТОЛЬКО транзакции
     /// с этим тегом — иначе после ручного снятия метки транзакция
     /// продолжала бы всплывать в детализации по диапазону дат.
-    private func tagScope(for tag: TransactionTag, taggedTransactions: [Transaction]) -> AnalyticsScope {
+    private func tagScope(
+        for tag: TransactionTag,
+        taggedTransactions: [Transaction],
+        excluded: Set<String> = []
+    ) -> AnalyticsScope {
         let tagName = tag.name
         // Тот же период, что и у снапшота: даты метки, расширенные до дат
         // помеченных транзакций (билет, купленный до поездки, тоже виден).
@@ -348,6 +387,7 @@ struct AnalyticsView: View {
             title: tag.name,
             matches: { tx in
                 tx.hasTag(tagName) && tx.date >= start && tx.date < endExclusive
+                    && !Self.isExcluded(tx, in: excluded)
             },
             containsDate: { date in date >= start && date < endExclusive }
         )
@@ -464,6 +504,7 @@ struct AnalyticsView: View {
         }
         .onChange(of: selectedTag) { _, newTag in
             tagGranularityOverride = nil
+            excludedTagCategories = []
             
             // При смене метки обновляем anchor date
             if selectedMode == .tags, let tag = newTag, let start = tag.startDate {
@@ -659,6 +700,10 @@ struct AnalyticsView: View {
                 Text("Включая \(TagFormatting.rub(trip.beforeRub)) до поездки — билеты и брони")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            if !excludedTagCategories.isEmpty {
+                excludedCategoriesNote
             }
 
             HStack(spacing: 8) {
@@ -1563,9 +1608,38 @@ struct AnalyticsView: View {
 
     // MARK: - Categories
 
+    /// «Без: Самолёт, Такси» — напоминание под суммой, что часть трат не учтена; касание возвращает всё.
+    private var excludedCategoriesNote: some View {
+        let names = excludedTagCategories
+            .map { $0.components(separatedBy: Self.categoryKeySeparator).last ?? $0 }
+            .sorted()
+            .joined(separator: ", ")
+
+        return Button {
+            withAnimation(.snappy(duration: 0.25)) { excludedTagCategories = [] }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "line.3.horizontal.decrease.circle.fill")
+                Text("Без: \(names)")
+                    .lineLimit(1)
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.bold))
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color(.tertiarySystemFill).opacity(0.6), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
     /// Категории: график выбранного вида и список с подкатегориями.
     private func categorySection(_ report: Report) -> some View {
         let snapshot = report.snapshot
+        // У метки список показывает и исключённые категории (с пустой галочкой).
+        let isFilterable = selectedMode == .tags && selectedTag != nil
+        let listTotals = report.allCategoryTotals.isEmpty ? snapshot.categoryTotals : report.allCategoryTotals
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -1587,10 +1661,14 @@ struct AnalyticsView: View {
                 }
             }
 
-            if snapshot.categoryTotals.isEmpty {
+            if snapshot.categoryTotals.isEmpty && !(isFilterable && !listTotals.isEmpty) {
                 emptyText("Нет данных для выбранного периода")
                     .analyticsCard()
             } else {
+                if snapshot.categoryTotals.isEmpty {
+                    emptyText("Все категории исключены")
+                        .analyticsCard()
+                } else {
                 switch categoryChartStyle {
                 case .bars:
                     CategoryBarsChart(
@@ -1605,27 +1683,107 @@ struct AnalyticsView: View {
                     categoryStripChart(snapshot)
                 }
 
-                categoryList(snapshot, scope: report.scope)
+                }
+
+                categoryList(
+                    listTotals,
+                    totalExpenses: listTotals.reduce(0) { $0 + $1.total },
+                    scope: report.scope,
+                    isFilterable: isFilterable
+                )
+
+                if isFilterable {
+                    Text("Снимите галочку, чтобы посчитать метку без категории или подкатегории — например, без самолёта.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                }
             }
         }
     }
 
-    private func categoryList(_ snapshot: AnalyticsSnapshot, scope: AnalyticsScope) -> some View {
-        let maxTotal = snapshot.categoryTotals.map(\.total).max() ?? 0
+    private func categoryList(
+        _ totals: [AnalyticsCategoryTotal],
+        totalExpenses: Double,
+        scope: AnalyticsScope,
+        isFilterable: Bool
+    ) -> some View {
+        let maxTotal = totals.map(\.total).max() ?? 0
 
         return SettingsCard {
-            ForEach(Array(snapshot.categoryTotals.sorted { $0.total > $1.total }.enumerated()), id: \.element.id) { index, item in
+            ForEach(Array(totals.sorted { $0.total > $1.total }.enumerated()), id: \.element.id) { index, item in
                 if index > 0 {
                     SettingsDivider()
                 }
                 categoryRow(
                     item,
                     maxTotal: maxTotal,
-                    share: item.share(of: snapshot.totalExpensesRub),
-                    scope: scope
+                    share: item.share(of: totalExpenses),
+                    scope: scope,
+                    isFilterable: isFilterable
                 )
             }
         }
+    }
+
+    // MARK: Галочки исключения
+
+    private enum IncludeState { case included, partial, excluded }
+
+    private func includeState(of item: AnalyticsCategoryTotal) -> IncludeState {
+        if excludedTagCategories.contains(item.category) { return .excluded }
+        let hasExcludedSub = item.subcategories.contains {
+            excludedTagCategories.contains(Self.categoryKey(item.category, $0.name))
+        }
+        return hasExcludedSub ? .partial : .included
+    }
+
+    private func toggleCategory(_ item: AnalyticsCategoryTotal) {
+        withAnimation(.snappy(duration: 0.25)) {
+            if excludedTagCategories.contains(item.category) {
+                excludedTagCategories.remove(item.category)
+            } else {
+                excludedTagCategories.insert(item.category)
+                for sub in item.subcategories {
+                    excludedTagCategories.remove(Self.categoryKey(item.category, sub.name))
+                }
+            }
+        }
+    }
+
+    private func toggleSubcategory(_ subcategory: AnalyticsSubcategoryTotal, in item: AnalyticsCategoryTotal) {
+        withAnimation(.snappy(duration: 0.25)) {
+            let key = Self.categoryKey(item.category, subcategory.name)
+            if excludedTagCategories.contains(key) {
+                excludedTagCategories.remove(key)
+            } else {
+                excludedTagCategories.insert(key)
+                // Убрали все подкатегории — это то же, что убрать категорию.
+                let allKeys = item.subcategories.map { Self.categoryKey(item.category, $0.name) }
+                if allKeys.allSatisfy(excludedTagCategories.contains) {
+                    excludedTagCategories.subtract(allKeys)
+                    excludedTagCategories.insert(item.category)
+                }
+            }
+        }
+    }
+
+    private func includeBox(_ state: IncludeState, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: {
+                switch state {
+                case .included: "checkmark.circle.fill"
+                case .partial: "minus.circle.fill"
+                case .excluded: "circle"
+                }
+            }())
+            .font(.title3)
+            .foregroundStyle(state == .excluded ? Color.secondary : Color.accentColor)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(state == .excluded ? "Учитывать" : "Не учитывать")
     }
 
     /// Строка категории. Категория с подкатегориями раскрывает их списком
@@ -1636,10 +1794,35 @@ struct AnalyticsView: View {
         _ item: AnalyticsCategoryTotal,
         maxTotal: Double,
         share: Double,
-        scope: AnalyticsScope
+        scope: AnalyticsScope,
+        isFilterable: Bool = false
     ) -> some View {
-        let isExpanded = !collapsedCategories.contains(item.category)
+        let state = includeState(of: item)
+        let isExpanded = !collapsedCategories.contains(item.category) && state != .excluded
 
+        HStack(spacing: 0) {
+            if isFilterable {
+                includeBox(state) { toggleCategory(item) }
+                    .padding(.leading, 6)
+            }
+            categoryRowBody(item, maxTotal: maxTotal, share: share, scope: scope, isExpanded: isExpanded)
+                .opacity(state == .excluded ? 0.45 : 1)
+        }
+
+        if isExpanded && !item.subcategories.isEmpty {
+            subcategoryRows(item, scope: scope, isFilterable: isFilterable)
+        }
+    }
+
+    /// Строка категории без подкатегорий: сама строка, без раскрытого списка.
+    @ViewBuilder
+    private func categoryRowBody(
+        _ item: AnalyticsCategoryTotal,
+        maxTotal: Double,
+        share: Double,
+        scope: AnalyticsScope,
+        isExpanded: Bool
+    ) -> some View {
         if item.subcategories.isEmpty {
             NavigationLink {
                 TransactionListByCategoryView(categoryTitle: item.category, scope: scope)
@@ -1661,41 +1844,54 @@ struct AnalyticsView: View {
             }
             .buttonStyle(SettingsPressStyle())
 
-            if isExpanded {
-                VStack(spacing: 0) {
-                    ForEach(item.subcategories) { subcategory in
-                        NavigationLink {
-                            TransactionListByCategoryView(
-                                categoryTitle: item.category,
-                                subcategoryTitle: subcategory.name,
-                                scope: scope
-                            )
-                        } label: {
-                            subcategoryRow(subcategory, in: item)
-                        }
-                        .buttonStyle(SettingsPressStyle())
-                    }
+        }
+    }
 
-                    NavigationLink {
-                        TransactionListByCategoryView(categoryTitle: item.category, scope: scope)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text("Все операции категории")
-                            Image(systemName: "chevron.right")
-                                .font(.caption2.weight(.semibold))
+    /// Раскрытые подкатегории и ссылка на все операции категории.
+    private func subcategoryRows(_ item: AnalyticsCategoryTotal, scope: AnalyticsScope, isFilterable: Bool) -> some View {
+        VStack(spacing: 0) {
+            ForEach(item.subcategories) { subcategory in
+                let isExcluded = excludedTagCategories.contains(Self.categoryKey(item.category, subcategory.name))
+                HStack(spacing: 0) {
+                    if isFilterable {
+                        includeBox(isExcluded ? .excluded : .included) {
+                            toggleSubcategory(subcategory, in: item)
                         }
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(categoryColor(item.category))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.leading, 62)
-                        .padding(.vertical, 10)
-                        .contentShape(Rectangle())
+                        .scaleEffect(0.85)
+                        .padding(.leading, 34)
+                    }
+                    NavigationLink {
+                        TransactionListByCategoryView(
+                            categoryTitle: item.category,
+                            subcategoryTitle: subcategory.name,
+                            scope: scope
+                        )
+                    } label: {
+                        subcategoryRow(subcategory, in: item, leading: isFilterable ? 6 : 58)
                     }
                     .buttonStyle(SettingsPressStyle())
+                    .opacity(isExcluded ? 0.45 : 1)
                 }
-                .padding(.bottom, 4)
             }
+
+            NavigationLink {
+                TransactionListByCategoryView(categoryTitle: item.category, scope: scope)
+            } label: {
+                HStack(spacing: 4) {
+                    Text("Все операции категории")
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(categoryColor(item.category))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 62)
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(SettingsPressStyle())
         }
+        .padding(.bottom, 4)
     }
 
     /// - Parameter accessoryRotation: nil — шеврон перехода, иначе — раскрытия с поворотом.
@@ -1746,7 +1942,11 @@ struct AnalyticsView: View {
         .contentShape(Rectangle())
     }
 
-    private func subcategoryRow(_ subcategory: AnalyticsSubcategoryTotal, in category: AnalyticsCategoryTotal) -> some View {
+    private func subcategoryRow(
+        _ subcategory: AnalyticsSubcategoryTotal,
+        in category: AnalyticsCategoryTotal,
+        leading: CGFloat = 58
+    ) -> some View {
         let share = category.total > 0 ? subcategory.total / category.total : 0
 
         return HStack(spacing: 10) {
@@ -1777,7 +1977,7 @@ struct AnalyticsView: View {
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.tertiary)
         }
-        .padding(.leading, 58)
+        .padding(.leading, leading)
         .padding(.trailing, 16)
         .padding(.vertical, 7)
         .contentShape(Rectangle())
