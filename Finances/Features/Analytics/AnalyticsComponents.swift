@@ -157,7 +157,6 @@ struct SwipeExcludeRow<Content: View>: View {
     @ViewBuilder var content: Content
 
     @State private var offset: CGFloat = 0
-    @State private var axis: Axis?
     @State private var isSwiping = false
     @State private var isPastThreshold = false
 
@@ -171,7 +170,6 @@ struct SwipeExcludeRow<Content: View>: View {
 
             content
                 .opacity(isExcluded ? 0.45 : 1)
-                .allowsHitTesting(!isSwiping)
                 .offset(x: offset)
                 .overlay {
                     if isEnabled && isExcluded && !isSwiping {
@@ -184,7 +182,12 @@ struct SwipeExcludeRow<Content: View>: View {
                 }
         }
         .clipped()
-        .simultaneousGesture(isEnabled ? drag : nil)
+        // Жест — UIKit-овский и начинается только на горизонтальном движении внутри строки:
+        // SwiftUI-овский DragGesture внутри ScrollView мешал вертикальной прокрутке.
+        .overlay {
+            HorizontalPanRecognizer(isEnabled: isEnabled, onChanged: panChanged, onEnded: panEnded)
+                .allowsHitTesting(false)
+        }
         .sensoryFeedback(.impact(weight: .light), trigger: isPastThreshold)
     }
 
@@ -207,46 +210,130 @@ struct SwipeExcludeRow<Content: View>: View {
         }
     }
 
-    private var drag: some Gesture {
-        DragGesture(minimumDistance: 10)
-            .onChanged { value in
-                let dx = value.translation.width
-                let dy = value.translation.height
-                if axis == nil {
-                    guard abs(dx) > 8 || abs(dy) > 8 else { return }
-                    axis = abs(dx) > abs(dy) ? .horizontal : .vertical
-                }
-                guard axis == .horizontal else { return }
+    private func panChanged(_ dx: CGFloat) {
+        isSwiping = true
+        lastSwipe = .now
+        // Исключить — вправо, вернуть — влево; в другую сторону строка не идёт.
+        let signed = isExcluded ? min(dx, 0) : max(dx, 0)
+        let magnitude = abs(signed)
+        // За порогом строка тянется с сопротивлением.
+        let eased = magnitude <= threshold ? magnitude : threshold + (magnitude - threshold) * 0.3
+        offset = signed < 0 ? -eased : eased
+        isPastThreshold = magnitude >= threshold
+    }
 
-                isSwiping = true
-                lastSwipe = .now
-                // Исключить — вправо, вернуть — влево; в другую сторону строка не идёт.
-                let signed = isExcluded ? min(dx, 0) : max(dx, 0)
-                let magnitude = abs(signed)
-                // За порогом строка тянется с сопротивлением.
-                let eased = magnitude <= threshold ? magnitude : threshold + (magnitude - threshold) * 0.3
-                offset = signed < 0 ? -eased : eased
-                isPastThreshold = magnitude >= threshold
-            }
-            .onEnded { value in
-                let wasHorizontal = axis == .horizontal
-                let dx = value.translation.width
-                let shouldToggle = wasHorizontal
-                    && abs(dx) >= threshold
-                    && ((dx > 0 && !isExcluded) || (dx < 0 && isExcluded))
+    private func panEnded(_ dx: CGFloat) {
+        let shouldToggle = abs(dx) >= threshold
+            && ((dx > 0 && !isExcluded) || (dx < 0 && isExcluded))
 
-                withAnimation(.snappy(duration: 0.25)) {
-                    offset = 0
-                    if shouldToggle { onToggle() }
-                }
-                axis = nil
-                isPastThreshold = false
-                if wasHorizontal { lastSwipe = .now }
-                // Касание, которым закончился жест, не должно открыть строку.
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(250))
-                    isSwiping = false
-                }
+        withAnimation(.snappy(duration: 0.25)) {
+            offset = 0
+            if shouldToggle { onToggle() }
+        }
+        isPastThreshold = false
+        lastSwipe = .now
+        // Касание, которым закончился жест, не должно открыть строку.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            isSwiping = false
+        }
+    }
+}
+
+/// Горизонтальное смахивание поверх строки в `ScrollView`. Распознаватель цепляется к
+/// ближайшему `UIScrollView` и начинает жест, только если палец пошёл заметно вбок и
+/// начался внутри строки, — вертикальная прокрутка остаётся нетронутой.
+private struct HorizontalPanRecognizer: UIViewRepresentable {
+    let isEnabled: Bool
+    let onChanged: (CGFloat) -> Void
+    let onEnded: (CGFloat) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> AnchorView {
+        let view = AnchorView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.coordinator = context.coordinator
+        context.coordinator.anchor = view
+        return view
+    }
+
+    func updateUIView(_ view: AnchorView, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    static func dismantleUIView(_ view: AnchorView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    final class AnchorView: UIView {
+        weak var coordinator: Coordinator?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil {
+                coordinator?.detach()
+            } else {
+                coordinator?.attach(to: self)
             }
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: HorizontalPanRecognizer?
+        weak var anchor: UIView?
+        private weak var host: UIView?
+        private lazy var pan: UIPanGestureRecognizer = {
+            let recognizer = UIPanGestureRecognizer(target: self, action: #selector(handle(_:)))
+            recognizer.delegate = self
+            return recognizer
+        }()
+
+        func attach(to view: UIView) {
+            var candidate = view.superview
+            while let current = candidate, !(current is UIScrollView) {
+                candidate = current.superview
+            }
+            guard let target = candidate ?? view.window, target !== host else { return }
+            detach()
+            target.addGestureRecognizer(pan)
+            host = target
+        }
+
+        func detach() {
+            host?.removeGestureRecognizer(pan)
+            host = nil
+        }
+
+        @objc private func handle(_ recognizer: UIPanGestureRecognizer) {
+            let dx = recognizer.translation(in: recognizer.view).x
+            switch recognizer.state {
+            case .began, .changed:
+                parent?.onChanged(dx)
+            case .ended:
+                parent?.onEnded(dx)
+            case .cancelled, .failed:
+                parent?.onEnded(0)
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let parent, parent.isEnabled,
+                  let anchor, anchor.window != nil,
+                  let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: pan.view)
+            guard abs(velocity.x) > abs(velocity.y) * 1.5 else { return false }
+            return anchor.bounds.contains(pan.location(in: anchor))
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
     }
 }
