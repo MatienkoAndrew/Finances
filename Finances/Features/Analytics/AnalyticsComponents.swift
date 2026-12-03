@@ -243,7 +243,7 @@ struct SwipeExcludeRow<Content: View>: View {
 /// Горизонтальное смахивание поверх строки в `ScrollView`. Распознаватель цепляется к
 /// ближайшему `UIScrollView` и начинает жест, только если палец пошёл заметно вбок и
 /// начался внутри строки, — вертикальная прокрутка остаётся нетронутой.
-private struct HorizontalPanRecognizer: UIViewRepresentable {
+struct HorizontalPanRecognizer: UIViewRepresentable {
     let isEnabled: Bool
     let onChanged: (CGFloat) -> Void
     let onEnded: (CGFloat) -> Void
