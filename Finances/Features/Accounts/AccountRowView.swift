@@ -41,24 +41,45 @@ struct AccountRowView: View {
             Spacer()
 
             VStack(alignment: .trailing, spacing: 4) {
-                Text(formattedAmount(balance, currency: account.currencyCode))
-                    .font(.headline)
-                    .foregroundStyle(balanceColor(balance))
+                if account.hasCreditLimit, let limit = account.creditLimit {
+                    // Кредитка: главное — сколько доступно, под ним долг и лимит.
+                    let debt = max(-balance, 0)
+                    let available = limit - debt
 
-                if let rubEquivalent {
-                    Text("≈ \(formattedAmount(rubEquivalent, currency: "₽"))")
+                    Text(formattedAmount(available, currency: account.currencyCode))
+                        .font(.headline)
+                        .foregroundStyle(balanceColor(available))
+
+                    Text("долг \(formattedAmount(debt, currency: "")) · лимит \(formattedAmount(limit, currency: ""))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 } else {
-                    Text(account.currencyCode)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    plainBalance
                 }
             }
         }
         .padding()
         .background(Color.gray.opacity(0.08))
         .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    @ViewBuilder
+    private var plainBalance: some View {
+        Text(formattedAmount(balance, currency: account.currencyCode))
+            .font(.headline)
+            .foregroundStyle(balanceColor(balance))
+
+        if let rubEquivalent {
+            Text("≈ \(formattedAmount(rubEquivalent, currency: "₽"))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } else {
+            Text(account.currencyCode)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
     }
 
     private static let numberFormatter: NumberFormatter = {

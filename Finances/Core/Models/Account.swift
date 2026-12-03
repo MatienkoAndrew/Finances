@@ -17,6 +17,8 @@ final class Account {
     var note: String?
     var isArchived: Bool
     var createdAt: Date
+    /// Кредитный лимит карты; nil — не кредитка. Optional — старые счета не ломаются при миграции.
+    var creditLimit: Double?
 
     init(
         name: String,
@@ -24,7 +26,8 @@ final class Account {
         typeRaw: String,
         note: String? = nil,
         isArchived: Bool = false,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        creditLimit: Double? = nil
     ) {
         self.name = name
         self.currencyCode = currencyCode
@@ -32,10 +35,14 @@ final class Account {
         self.note = note
         self.isArchived = isArchived
         self.createdAt = createdAt
+        self.creditLimit = creditLimit
     }
 }
 
 extension Account {
+    /// Кредитная карта с известным лимитом: баланс счёта — минус долг, а «доступно» — лимит минус долг.
+    var hasCreditLimit: Bool { (creditLimit ?? 0) > 0 }
+
     var type: AccountType {
         get { AccountType(rawValue: typeRaw) ?? .cash }
         set { typeRaw = newValue.rawValue }

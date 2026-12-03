@@ -43,6 +43,10 @@ struct AccountDetailView: View {
 
     var body: some View {
         List {
+            if account.hasCreditLimit, let limit = account.creditLimit {
+                creditSummary(limit: limit)
+            }
+
             Section("Счет") {
                 detailRow(title: "Название", value: account.name)
                 detailRow(title: "Тип", value: account.type.title)
@@ -102,6 +106,30 @@ struct AccountDetailView: View {
         }
     }
     
+    /// Кредитка: главное — «доступно» (лимит минус долг), ниже долг и лимит.
+    private func creditSummary(limit: Double) -> some View {
+        let debt = max(-balance, 0)
+        let available = limit - debt
+
+        return Section {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Доступно")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+
+                Text(formattedAmount(available, currency: account.currencyCode))
+                    .font(.largeTitle.bold())
+                    .foregroundStyle(available < 0 ? .red : .primary)
+                    .minimumScaleFactor(0.6)
+                    .lineLimit(1)
+            }
+            .padding(.vertical, 4)
+
+            detailRow(title: "Долг", value: formattedAmount(debt, currency: account.currencyCode))
+            detailRow(title: "Кредитный лимит", value: formattedAmount(limit, currency: account.currencyCode))
+        }
+    }
+
     @ViewBuilder
     private func detailRow(title: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
