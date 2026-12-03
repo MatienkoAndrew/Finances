@@ -347,6 +347,10 @@ struct TransactionDetailView: View {
 
                 TextField("Сумма", text: $editedAmountText)
                     .keyboardType(.decimalPad)
+                    .onChange(of: editedAmountText) { _, newValue in
+                        let formatted = AmountInputFormatter.format(newValue)
+                        if formatted != newValue { editedAmountText = formatted }
+                    }
 
                 Button {
                     isShowingCurrencyPicker = true
@@ -372,6 +376,10 @@ struct TransactionDetailView: View {
                 if transaction.kind == .transfer {
                     TextField("Сумма зачисления", text: $editedToAmountText)
                         .keyboardType(.decimalPad)
+                        .onChange(of: editedToAmountText) { _, newValue in
+                            let formatted = AmountInputFormatter.format(newValue)
+                            if formatted != newValue { editedToAmountText = formatted }
+                        }
 
                     Button {
                         isShowingToCurrencyPicker = true
