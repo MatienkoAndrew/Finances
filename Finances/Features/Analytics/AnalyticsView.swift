@@ -149,20 +149,6 @@ struct AnalyticsView: View {
         var subcategory: String?
     }
 
-    private static let categoryKeySeparator = "\u{1F}"
-
-    private static func categoryKey(_ category: String, _ subcategory: String? = nil) -> String {
-        subcategory.map { category + categoryKeySeparator + $0 } ?? category
-    }
-
-    private static func isExcluded(_ transaction: Transaction, in excluded: Set<String>) -> Bool {
-        guard !excluded.isEmpty else { return false }
-        let category = CategoryTotalsAccumulator.categoryName(of: transaction)
-        if excluded.contains(category) { return true }
-        guard let sub = CategoryTotalsAccumulator.subcategoryName(of: transaction) else { return false }
-        return excluded.contains(categoryKey(category, sub))
-    }
-
     private func coverageNote(for page: AnalyticsPeriodPage) -> String? {
         // Скрытый статус не считаем вовсе.
         guard isReconciliationVisible else { return nil }
@@ -253,7 +239,7 @@ struct AnalyticsView: View {
             let allTagged = index.tagged(tag.name)
             let excluded = excludedTagCategories
             // Всё в отчёте метки — суммы, график, среднее, список операций — без исключённых.
-            let tagged = excluded.isEmpty ? allTagged : allTagged.filter { !Self.isExcluded($0, in: excluded) }
+            let tagged = TagCategoryFilter.apply(excluded, to: allTagged)
             let available = TagAnalyticsBuilder.availableGranularities(for: tag, taggedTransactions: tagged)
             let granularity: TagBinGranularity?
             if dynamicsView == .weeks {
@@ -402,7 +388,7 @@ struct AnalyticsView: View {
             title: tag.name,
             matches: { tx in
                 tx.hasTag(tagName) && tx.date >= start && tx.date < endExclusive
-                    && !Self.isExcluded(tx, in: excluded)
+                    && !TagCategoryFilter.isExcluded(tx, in: excluded)
             },
             containsDate: { date in date >= start && date < endExclusive }
         )
@@ -1673,7 +1659,7 @@ struct AnalyticsView: View {
     /// «Без: Самолёт, Такси» — напоминание под суммой, что часть трат не учтена; касание возвращает всё.
     private var excludedCategoriesNote: some View {
         let names = excludedTagCategories
-            .map { $0.components(separatedBy: Self.categoryKeySeparator).last ?? $0 }
+            .map(TagCategoryFilter.displayName(of:))
             .sorted()
             .joined(separator: ", ")
 
@@ -1790,7 +1776,7 @@ struct AnalyticsView: View {
             } else {
                 excludedTagCategories.insert(item.category)
                 for sub in item.subcategories {
-                    excludedTagCategories.remove(Self.categoryKey(item.category, sub.name))
+                    excludedTagCategories.remove(TagCategoryFilter.key(item.category, sub.name))
                 }
             }
         }
@@ -1798,13 +1784,13 @@ struct AnalyticsView: View {
 
     private func toggleSubcategory(_ subcategory: AnalyticsSubcategoryTotal, in item: AnalyticsCategoryTotal) {
         withAnimation(.snappy(duration: 0.25)) {
-            let key = Self.categoryKey(item.category, subcategory.name)
+            let key = TagCategoryFilter.key(item.category, subcategory.name)
             if excludedTagCategories.contains(key) {
                 excludedTagCategories.remove(key)
             } else {
                 excludedTagCategories.insert(key)
                 // Убрали все подкатегории — это то же, что убрать категорию.
-                let allKeys = item.subcategories.map { Self.categoryKey(item.category, $0.name) }
+                let allKeys = item.subcategories.map { TagCategoryFilter.key(item.category, $0.name) }
                 if allKeys.allSatisfy(excludedTagCategories.contains) {
                     excludedTagCategories.subtract(allKeys)
                     excludedTagCategories.insert(item.category)
@@ -1880,7 +1866,7 @@ struct AnalyticsView: View {
     private func subcategoryRows(_ item: AnalyticsCategoryTotal, scope: AnalyticsScope, isFilterable: Bool) -> some View {
         VStack(spacing: 0) {
             ForEach(item.subcategories) { subcategory in
-                let isExcluded = excludedTagCategories.contains(Self.categoryKey(item.category, subcategory.name))
+                let isExcluded = excludedTagCategories.contains(TagCategoryFilter.key(item.category, subcategory.name))
                 SwipeExcludeRow(
                     isEnabled: isFilterable,
                     isExcluded: isExcluded,
