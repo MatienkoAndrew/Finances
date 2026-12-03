@@ -30,8 +30,14 @@ struct AccountsView: View {
     @State private var isShowingAddAccount = false
     @State private var isShowingFilter = false
     @State private var isShowingEmpty = false
-    /// Счёт, над которым сейчас держат перетаскиваемую карточку.
-    @State private var dropTargetKey: String?
+    /// Перетаскивание карточки: порядок меняется сразу, пока палец движется (как значки на iPhone).
+    @State private var reorderKeys: [String]?
+    @State private var draggingKey: String?
+    @State private var dragStartIndex = 0
+    @State private var dragTranslation: CGFloat = 0
+    /// Высота карточки счёта — по ней считается, на какое место пришёл палец.
+    @State private var rowHeight: CGFloat = 78
+    private let rowSpacing: CGFloat = 12
 
     /// Счета, снятые в фильтре (не входят в итог), — ключи через перевод строки. Хранятся именно они,
     /// чтобы новый счёт (например, созданный импортом) сразу входил в итог.
@@ -155,13 +161,25 @@ struct AccountsView: View {
             .filter { isEmpty($0, balances: balances) }
             .sorted { ($0.sortOrder ?? Int.max) < ($1.sortOrder ?? Int.max) }
         let ordered = nonEmpty + empty
-        let shares = positiveShares(balances, rubRates: rubRates)
+        // Во время перетаскивания порядок берётся из рабочего списка, а не из sortOrder.
+        let shown: [Account]
+        if let reorderKeys {
+            let byKey = Dictionary(uniqueKeysWithValues: nonEmpty.map { (Self.filterKey($0), $0) })
+            shown = reorderKeys.compactMap { byKey[$0] }
+        } else {
+            shown = nonEmpty
+        }
 
         return VStack(alignment: .leading, spacing: 12) {
             sectionTitle("Счета")
 
-            ForEach(nonEmpty) { account in
-                accountLink(account, balances: balances, rubRates: rubRates, share: shares[account.persistentModelID], ordered: ordered)
+            VStack(spacing: rowSpacing) {
+                ForEach(shown) { account in
+                    reorderableLink(account, balances: balances, rubRates: rubRates, shown: shown, ordered: ordered)
+                }
+            }
+            .onPreferenceChange(AccountRowHeightKey.self) { height in
+                if height > 0 { rowHeight = height }
             }
 
             if !empty.isEmpty {
@@ -185,7 +203,7 @@ struct AccountsView: View {
 
                 if isShowingEmpty {
                     ForEach(empty) { account in
-                        accountLink(account, balances: balances, rubRates: rubRates, share: nil, ordered: ordered)
+                        accountLink(account, balances: balances, rubRates: rubRates)
                             .opacity(0.6)
                     }
                 }
@@ -198,23 +216,18 @@ struct AccountsView: View {
             sectionTitle("Архив")
 
             ForEach(archivedAccounts) { account in
-                accountLink(account, balances: balances, rubRates: rubRates, share: nil)
+                accountLink(account, balances: balances, rubRates: rubRates)
                     .opacity(0.55)
             }
         }
     }
 
-    /// Карточку можно взять пальцем (долгое нажатие) и бросить на другую — она встанет на её место.
     private func accountLink(
         _ account: Account,
         balances: [PersistentIdentifier: Double],
-        rubRates: RubRateTable,
-        share: Double?,
-        ordered: [Account] = []
+        rubRates: RubRateTable
     ) -> some View {
         let balance = balances[account.persistentModelID] ?? 0
-        let key = Self.filterKey(account)
-        let isDropTarget = dropTargetKey == key
 
         return NavigationLink {
             AccountDetailView(account: account)
@@ -222,54 +235,99 @@ struct AccountsView: View {
             AccountRowView(
                 account: account,
                 balance: balance,
-                rubEquivalent: rubEquivalent(of: balance, account: account, rubRates: rubRates),
-                share: isExcludedFromTotal(account) ? nil : share
+                rubEquivalent: rubEquivalent(of: balance, account: account, rubRates: rubRates)
             )
             .opacity(isExcludedFromTotal(account) ? 0.45 : 1)
         }
         .buttonStyle(.plain)
-        .scaleEffect(isDropTarget ? 1.02 : 1)
-        .overlay {
-            if isDropTarget {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .strokeBorder(account.accentColor, lineWidth: 2)
-            }
-        }
-        .animation(.snappy(duration: 0.2), value: isDropTarget)
-        .draggable(key) {
-            AccountRowView(account: account, balance: balance)
-                .frame(width: 320)
-        }
-        .dropDestination(for: String.self) { items, _ in
-            guard let draggedKey = items.first, !ordered.isEmpty else { return false }
-            return moveAccount(draggedKey: draggedKey, to: key, in: ordered)
-        } isTargeted: { isTargeted in
-            if isTargeted {
-                dropTargetKey = key
-            } else if dropTargetKey == key {
-                dropTargetKey = nil
-            }
+    }
+
+    // MARK: - Перетаскивание
+
+    /// Карточку берут долгим нажатием и ведут пальцем: остальные расступаются сразу,
+    /// как значки на экране iPhone. Порядок запоминается, когда палец отпущен.
+    private func reorderableLink(
+        _ account: Account,
+        balances: [PersistentIdentifier: Double],
+        rubRates: RubRateTable,
+        shown: [Account],
+        ordered: [Account]
+    ) -> some View {
+        let key = Self.filterKey(account)
+        let isDragging = draggingKey == key
+        let currentIndex = shown.firstIndex { Self.filterKey($0) == key } ?? 0
+        let pitch = rowHeight + rowSpacing
+        // Карточка под пальцем остаётся там, где палец, даже когда её слот в списке сменился.
+        let offset = isDragging ? dragTranslation - CGFloat(currentIndex - dragStartIndex) * pitch : 0
+
+        return accountLink(account, balances: balances, rubRates: rubRates)
+            .background(GeometryReader { proxy in
+                Color.clear.preference(key: AccountRowHeightKey.self, value: proxy.size.height)
+            })
+            .scaleEffect(isDragging ? 1.03 : 1)
+            .shadow(color: .black.opacity(isDragging ? 0.45 : 0), radius: 14, y: 8)
+            .offset(y: offset)
+            .zIndex(isDragging ? 1 : 0)
+            .animation(isDragging ? nil : .snappy(duration: 0.25), value: currentIndex)
+            .highPriorityGesture(
+                LongPressGesture(minimumDuration: 0.28)
+                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+                    .onChanged { value in
+                        guard case .second(true, let drag) = value else { return }
+                        if draggingKey == nil {
+                            beginDrag(key: key, in: shown)
+                        }
+                        if let drag {
+                            updateDrag(translation: drag.translation.height, key: key)
+                        }
+                    }
+                    .onEnded { _ in
+                        endDrag(ordered: ordered)
+                    }
+            )
+            .sensoryFeedback(.impact(weight: .medium), trigger: draggingKey)
+    }
+
+    private func beginDrag(key: String, in shown: [Account]) {
+        let keys = shown.map(Self.filterKey)
+        reorderKeys = keys
+        draggingKey = key
+        dragStartIndex = keys.firstIndex(of: key) ?? 0
+        dragTranslation = 0
+    }
+
+    private func updateDrag(translation: CGFloat, key: String) {
+        guard var keys = reorderKeys, let current = keys.firstIndex(of: key) else { return }
+        dragTranslation = translation
+
+        let pitch = rowHeight + rowSpacing
+        let top = CGFloat(dragStartIndex) * pitch + translation
+        let target = min(max(Int((top / pitch).rounded()), 0), keys.count - 1)
+        guard target != current else { return }
+
+        keys.move(fromOffsets: IndexSet(integer: current), toOffset: target > current ? target + 1 : target)
+        withAnimation(.snappy(duration: 0.22)) {
+            reorderKeys = keys
         }
     }
 
-    /// Ставит перетащенный счёт на место того, над которым его отпустили, и запоминает порядок.
-    private func moveAccount(draggedKey: String, to targetKey: String, in ordered: [Account]) -> Bool {
-        var list = ordered
-        guard draggedKey != targetKey,
-              let from = list.firstIndex(where: { Self.filterKey($0) == draggedKey }),
-              let to = list.firstIndex(where: { Self.filterKey($0) == targetKey }) else { return false }
-
-        let moved = list.remove(at: from)
-        list.insert(moved, at: to)
-
-        withAnimation(.snappy(duration: 0.25)) {
-            for (index, account) in list.enumerated() {
-                account.sortOrder = index
+    private func endDrag(ordered: [Account]) {
+        defer {
+            withAnimation(.snappy(duration: 0.25)) {
+                draggingKey = nil
+                dragTranslation = 0
+                reorderKeys = nil
             }
         }
+        guard let keys = reorderKeys else { return }
+
+        let byKey = Dictionary(uniqueKeysWithValues: ordered.map { (Self.filterKey($0), $0) })
+        let reordered = keys.compactMap { byKey[$0] }
+        let rest = ordered.filter { !keys.contains(Self.filterKey($0)) }
+        for (index, account) in (reordered + rest).enumerated() {
+            account.sortOrder = index
+        }
         try? modelContext.save()
-        dropTargetKey = nil
-        return true
     }
 
     private func sectionTitle(_ title: String) -> some View {
@@ -278,19 +336,6 @@ struct AccountsView: View {
             .tracking(1.2)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 4)
-    }
-
-    /// Доля каждого счёта в сумме положительных рублёвых остатков тех, что входят в итог.
-    private func positiveShares(_ balances: [PersistentIdentifier: Double], rubRates: RubRateTable) -> [PersistentIdentifier: Double] {
-        var values: [PersistentIdentifier: Double] = [:]
-        for account in activeAccounts where !isExcludedFromTotal(account) {
-            if let value = rubValue(of: account, balances: balances, rubRates: rubRates), value > 0 {
-                values[account.persistentModelID] = value
-            }
-        }
-        let sum = values.values.reduce(0, +)
-        guard sum > 0 else { return [:] }
-        return values.mapValues { $0 / sum }
     }
 
     /// Баланс в рублях по последнему известному курсу (знак сохраняется).
@@ -576,5 +621,15 @@ private struct AccountsFilterSheet: View {
                     .foregroundStyle(.secondary)
             }
         }
+    }
+}
+
+
+/// Высота карточки счёта: по ней считается, на какое место пришёл палец при перетаскивании.
+private struct AccountRowHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }

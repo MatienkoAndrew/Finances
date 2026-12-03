@@ -22,43 +22,37 @@ extension Account {
     }
 }
 
-/// Карточка счёта: цветная плитка с иконкой, название, баланс крупно и тонкая полоса
-/// с долей счёта в итоге. У кредитки главное — «Доступно», под ним долг и полоса долга.
+/// Карточка счёта: цветная плитка с иконкой, название и баланс крупно.
+/// У кредитки главное — «Доступно», под ним долг.
 struct AccountRowView: View {
     let account: Account
     let balance: Double
     /// Баланс в рублях по последнему курсу; nil — счёт в рублях или курса нет.
     var rubEquivalent: Double? = nil
-    /// Доля счёта в сумме положительных остатков, 0…1; nil — полоса не нужна.
-    var share: Double? = nil
-
     private var color: Color { account.accentColor }
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 14) {
-                iconTile
+        HStack(spacing: 14) {
+            iconTile
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(account.name)
-                        .font(.headline)
-                        .lineLimit(1)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(account.name)
+                    .font(.headline)
+                    .lineLimit(1)
 
-                    Text("\(account.type.title) · \(account.currencyCode)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 8)
-
-                amountBlock
+                Text("\(account.type.title) · \(account.currencyCode)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
 
-            bar
+            Spacer(minLength: 8)
+
+            amountBlock
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.vertical, 16)
+        .frame(minHeight: 78)
         .background(cardBackground)
         .overlay {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -139,29 +133,6 @@ struct AccountRowView: View {
         .monospacedDigit()
         .lineLimit(1)
         .minimumScaleFactor(0.6)
-    }
-
-    /// Долг кредитки к лимиту либо доля счёта в итоге — тонкая полоса под строкой.
-    @ViewBuilder
-    private var bar: some View {
-        if account.hasCreditLimit, let limit = account.creditLimit {
-            let used = min(max(-balance / limit, 0), 1)
-            capsuleBar(fraction: used, tint: used > 0.8 ? .red : color)
-        } else if let share {
-            capsuleBar(fraction: share, tint: color)
-        }
-    }
-
-    private func capsuleBar(fraction: Double, tint: Color) -> some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.07))
-                Capsule()
-                    .fill(LinearGradient(colors: [tint, tint.opacity(0.55)], startPoint: .leading, endPoint: .trailing))
-                    .frame(width: max(proxy.size.width * fraction, fraction > 0 ? 4 : 0))
-            }
-        }
-        .frame(height: 4)
     }
 
     private var cardBackground: some View {
