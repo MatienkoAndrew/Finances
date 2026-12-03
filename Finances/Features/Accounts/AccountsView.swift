@@ -28,7 +28,9 @@ struct AccountsView: View {
     @Environment(\.allTransactionsSnapshot) private var transactionsSnapshot
 
     @State private var isShowingAddAccount = false
-    @State private var isShowingFilter = false
+    @State private var navigationTarget: Account?
+    /// Когда строку счёта смахнули в последний раз (см. `SwipeActionsRow`).
+    @State private var lastRowSwipe: Date = .distantPast
     @State private var isShowingEmpty = false
     /// Перетаскивание карточки: порядок меняется сразу, пока палец движется (как значки на iPhone).
     @State private var reorderKeys: [String]?
@@ -95,13 +97,6 @@ struct AccountsView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle("Счета")
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        isShowingFilter = true
-                    } label: {
-                        Image(systemName: isFiltered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                    }
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         isShowingAddAccount = true
@@ -110,8 +105,8 @@ struct AccountsView: View {
                     }
                 }
             }
-            .sheet(isPresented: $isShowingFilter) {
-                AccountsFilterSheet(accounts: accounts, hiddenKeysRaw: $hiddenKeysRaw)
+            .navigationDestination(item: $navigationTarget) { account in
+                AccountDetailView(account: account)
             }
             .sheet(isPresented: $isShowingAddAccount) {
                 AddAccountView()
@@ -228,18 +223,50 @@ struct AccountsView: View {
         rubRates: RubRateTable
     ) -> some View {
         let balance = balances[account.persistentModelID] ?? 0
+        let isExcluded = isExcludedFromTotal(account)
 
-        return NavigationLink {
-            AccountDetailView(account: account)
-        } label: {
-            AccountRowView(
-                account: account,
-                balance: balance,
-                rubEquivalent: rubEquivalent(of: balance, account: account, rubRates: rubRates)
-            )
-            .opacity(isExcludedFromTotal(account) ? 0.45 : 1)
+        // Вправо — учитывать или нет в «Всего в рублях», влево — архивировать.
+        let leading: SwipeRowAction? = account.isArchived ? nil : (isExcluded
+            ? SwipeRowAction(title: "Учитывать", systemImage: "eye", color: .green)
+            : SwipeRowAction(title: "Не учитывать", systemImage: "eye.slash", color: .gray))
+        let trailing = account.isArchived
+            ? SwipeRowAction(title: "Из архива", systemImage: "tray.and.arrow.up", color: .blue)
+            : SwipeRowAction(title: "В архив", systemImage: "archivebox", color: .orange)
+
+        return SwipeActionsRow(
+            leading: leading,
+            trailing: trailing,
+            isEnabled: draggingKey == nil,
+            onLeading: { toggleExcluded(account) },
+            onTrailing: { toggleArchived(account) },
+            lastSwipe: $lastRowSwipe
+        ) {
+            Button {
+                // Кнопка отпускается внутри строки и после смахивания — тогда это не нажатие.
+                guard Date.now.timeIntervalSince(lastRowSwipe) > 0.4 else { return }
+                navigationTarget = account
+            } label: {
+                AccountRowView(
+                    account: account,
+                    balance: balance,
+                    rubEquivalent: rubEquivalent(of: balance, account: account, rubRates: rubRates)
+                )
+                .opacity(isExcluded ? 0.45 : 1)
+            }
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
+    }
+
+    private func toggleExcluded(_ account: Account) {
+        var keys = hiddenKeys
+        let key = Self.filterKey(account)
+        if keys.contains(key) { keys.remove(key) } else { keys.insert(key) }
+        hiddenKeysRaw = keys.sorted().joined(separator: "\n")
+    }
+
+    private func toggleArchived(_ account: Account) {
+        account.isArchived.toggle()
+        try? modelContext.save()
     }
 
     // MARK: - Перетаскивание
@@ -269,22 +296,15 @@ struct AccountsView: View {
             .offset(y: offset)
             .zIndex(isDragging ? 1 : 0)
             .animation(isDragging ? nil : .snappy(duration: 0.25), value: currentIndex)
-            .highPriorityGesture(
-                LongPressGesture(minimumDuration: 0.28)
-                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
-                    .onChanged { value in
-                        guard case .second(true, let drag) = value else { return }
-                        if draggingKey == nil {
-                            beginDrag(key: key, in: shown)
-                        }
-                        if let drag {
-                            updateDrag(translation: drag.translation.height, key: key)
-                        }
-                    }
-                    .onEnded { _ in
-                        endDrag(ordered: ordered)
-                    }
-            )
+            // Долгое нажатие — UIKit-овское: SwiftUI-овский жест внутри ScrollView мешал прокрутке.
+            .overlay {
+                LongPressDragRecognizer(
+                    onBegan: { beginDrag(key: key, in: shown) },
+                    onChanged: { updateDrag(translation: $0, key: key) },
+                    onEnded: { endDrag(ordered: ordered) }
+                )
+                .allowsHitTesting(false)
+            }
             .sensoryFeedback(.impact(weight: .medium), trigger: draggingKey)
     }
 
@@ -535,95 +555,6 @@ struct AccountsView: View {
         .padding(.vertical, 40)
     }
 }
-
-/// Какие счета входят в «Всего в рублях». Остальные остаются в списке, но серыми
-/// и в итог не идут.
-private struct AccountsFilterSheet: View {
-    let accounts: [Account]
-    @Binding var hiddenKeysRaw: String
-
-    @Environment(\.dismiss) private var dismiss
-
-    private var hiddenKeys: Set<String> {
-        Set(hiddenKeysRaw.split(separator: "\n").map(String.init))
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    HStack(spacing: 10) {
-                        quickButton("Выбрать все", systemImage: "checkmark.circle") {
-                            hiddenKeysRaw = ""
-                        }
-                        .disabled(hiddenKeys.isEmpty)
-
-                        quickButton("Убрать все", systemImage: "circle.slash") {
-                            hiddenKeysRaw = accounts.map(AccountsView.filterKey).sorted().joined(separator: "\n")
-                        }
-                        .disabled(accounts.allSatisfy { hiddenKeys.contains(AccountsView.filterKey($0)) })
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                }
-
-                Section {
-                    ForEach(accounts.filter { !$0.isArchived }) { account in
-                        row(account)
-                    }
-                }
-
-                let archived = accounts.filter(\.isArchived)
-                if !archived.isEmpty {
-                    Section("Архив") {
-                        ForEach(archived) { account in
-                            row(account)
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Счета в итоге")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Готово") { dismiss() }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    private func quickButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(.subheadline.weight(.semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func row(_ account: Account) -> some View {
-        let key = AccountsView.filterKey(account)
-        return Toggle(isOn: Binding(
-            get: { !hiddenKeys.contains(key) },
-            set: { isVisible in
-                var keys = hiddenKeys
-                if isVisible { keys.remove(key) } else { keys.insert(key) }
-                hiddenKeysRaw = keys.sorted().joined(separator: "\n")
-            }
-        )) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(account.name)
-                Text("\(account.type.title) · \(account.currencyCode)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
 
 /// Высота карточки счёта: по ней считается, на какое место пришёл палец при перетаскивании.
 private struct AccountRowHeightKey: PreferenceKey {
