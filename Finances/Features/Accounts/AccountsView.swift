@@ -11,7 +11,7 @@ import SwiftData
 
 struct AccountsView: View {
     @Environment(\.modelContext) private var modelContext
-    
+
     @Query(sort: \Expense.createdAt, order: .forward)
     private var legacyExpenses: [Expense]
 
@@ -29,9 +29,12 @@ struct AccountsView: View {
 
     @State private var isShowingAddAccount = false
     @State private var isShowingFilter = false
+    @State private var isShowingEmpty = false
+    /// Счёт, над которым сейчас держат перетаскиваемую карточку.
+    @State private var dropTargetKey: String?
 
-    /// Скрытые фильтром счета — ключи через перевод строки. Хранятся именно скрытые,
-    /// чтобы новый счёт (например, созданный импортом) сразу был виден.
+    /// Счета, снятые в фильтре (не входят в итог), — ключи через перевод строки. Хранятся именно они,
+    /// чтобы новый счёт (например, созданный импортом) сразу входил в итог.
     @AppStorage("accounts.hiddenKeys") private var hiddenKeysRaw = ""
 
     private var hiddenKeys: Set<String> {
@@ -66,7 +69,7 @@ struct AccountsView: View {
 
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 24) {
                     if activeAccounts.isEmpty {
                         emptyState
                     } else {
@@ -79,8 +82,11 @@ struct AccountsView: View {
                         }
                     }
                 }
-                .padding()
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
             }
+            .background(Color(.systemGroupedBackground))
             .navigationTitle("Счета")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -120,54 +126,171 @@ struct AccountsView: View {
         }
     }
 
-    private func activeSection(_ balances: [PersistentIdentifier: Double], rubRates: RubRateTable) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Активные")
-                .font(.title3.bold())
+    // MARK: - Sections
 
-            ForEach(activeAccounts) { account in
-                NavigationLink {
-                    AccountDetailView(account: account)
+    /// Рублёвая стоимость счёта для сортировки и долей; без курса — nil.
+    private func rubValue(of account: Account, balances: [PersistentIdentifier: Double], rubRates: RubRateTable) -> Double? {
+        let balance = balances[account.persistentModelID] ?? 0
+        if CurrencyDisplay.normalizedCode(from: account.currencyCode) == "RUB" {
+            return balance
+        }
+        return rubEquivalent(of: balance, account: account, rubRates: rubRates)
+    }
+
+    private func isEmpty(_ account: Account, balances: [PersistentIdentifier: Double]) -> Bool {
+        abs(balances[account.persistentModelID] ?? 0) < 0.005
+    }
+
+    private func activeSection(_ balances: [PersistentIdentifier: Double], rubRates: RubRateTable) -> some View {
+        // Порядок: как расставил пользователь, остальные — по размеру остатка.
+        let nonEmpty = activeAccounts
+            .filter { !isEmpty($0, balances: balances) }
+            .sorted { lhs, rhs in
+                let (left, right) = (lhs.sortOrder ?? Int.max, rhs.sortOrder ?? Int.max)
+                if left != right { return left < right }
+                return abs(rubValue(of: lhs, balances: balances, rubRates: rubRates) ?? 0)
+                    > abs(rubValue(of: rhs, balances: balances, rubRates: rubRates) ?? 0)
+            }
+        let empty = activeAccounts
+            .filter { isEmpty($0, balances: balances) }
+            .sorted { ($0.sortOrder ?? Int.max) < ($1.sortOrder ?? Int.max) }
+        let ordered = nonEmpty + empty
+        let shares = positiveShares(balances, rubRates: rubRates)
+
+        return VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("Счета")
+
+            ForEach(nonEmpty) { account in
+                accountLink(account, balances: balances, rubRates: rubRates, share: shares[account.persistentModelID], ordered: ordered)
+            }
+
+            if !empty.isEmpty {
+                Button {
+                    withAnimation(.snappy(duration: 0.25)) { isShowingEmpty.toggle() }
                 } label: {
-                    AccountRowView(
-                        account: account,
-                        balance: balances[account.persistentModelID] ?? 0,
-                        rubEquivalent: rubEquivalent(
-                            of: balances[account.persistentModelID] ?? 0,
-                            account: account,
-                            rubRates: rubRates
-                        )
-                    )
-                    .opacity(isExcludedFromTotal(account) ? 0.45 : 1)
+                    HStack(spacing: 6) {
+                        Text("Пустые · \(empty.count)")
+                            .font(.subheadline.weight(.semibold))
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.bold))
+                            .rotationEffect(.degrees(isShowingEmpty ? 180 : 0))
+                        Spacer()
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+
+                if isShowingEmpty {
+                    ForEach(empty) { account in
+                        accountLink(account, balances: balances, rubRates: rubRates, share: nil, ordered: ordered)
+                            .opacity(0.6)
+                    }
+                }
             }
         }
     }
 
     private func archivedSection(_ balances: [PersistentIdentifier: Double], rubRates: RubRateTable) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Архив")
-                .font(.title3.bold())
+            sectionTitle("Архив")
 
             ForEach(archivedAccounts) { account in
-                NavigationLink {
-                    AccountDetailView(account: account)
-                } label: {
-                    AccountRowView(
-                        account: account,
-                        balance: balances[account.persistentModelID] ?? 0,
-                        rubEquivalent: rubEquivalent(
-                            of: balances[account.persistentModelID] ?? 0,
-                            account: account,
-                            rubRates: rubRates
-                        )
-                    )
-                    .opacity(isExcludedFromTotal(account) ? 0.4 : 0.7)
-                }
-                .buttonStyle(.plain)
+                accountLink(account, balances: balances, rubRates: rubRates, share: nil)
+                    .opacity(0.55)
             }
         }
+    }
+
+    /// Карточку можно взять пальцем (долгое нажатие) и бросить на другую — она встанет на её место.
+    private func accountLink(
+        _ account: Account,
+        balances: [PersistentIdentifier: Double],
+        rubRates: RubRateTable,
+        share: Double?,
+        ordered: [Account] = []
+    ) -> some View {
+        let balance = balances[account.persistentModelID] ?? 0
+        let key = Self.filterKey(account)
+        let isDropTarget = dropTargetKey == key
+
+        return NavigationLink {
+            AccountDetailView(account: account)
+        } label: {
+            AccountRowView(
+                account: account,
+                balance: balance,
+                rubEquivalent: rubEquivalent(of: balance, account: account, rubRates: rubRates),
+                share: isExcludedFromTotal(account) ? nil : share
+            )
+            .opacity(isExcludedFromTotal(account) ? 0.45 : 1)
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(isDropTarget ? 1.02 : 1)
+        .overlay {
+            if isDropTarget {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(account.accentColor, lineWidth: 2)
+            }
+        }
+        .animation(.snappy(duration: 0.2), value: isDropTarget)
+        .draggable(key) {
+            AccountRowView(account: account, balance: balance)
+                .frame(width: 320)
+        }
+        .dropDestination(for: String.self) { items, _ in
+            guard let draggedKey = items.first, !ordered.isEmpty else { return false }
+            return moveAccount(draggedKey: draggedKey, to: key, in: ordered)
+        } isTargeted: { isTargeted in
+            if isTargeted {
+                dropTargetKey = key
+            } else if dropTargetKey == key {
+                dropTargetKey = nil
+            }
+        }
+    }
+
+    /// Ставит перетащенный счёт на место того, над которым его отпустили, и запоминает порядок.
+    private func moveAccount(draggedKey: String, to targetKey: String, in ordered: [Account]) -> Bool {
+        var list = ordered
+        guard draggedKey != targetKey,
+              let from = list.firstIndex(where: { Self.filterKey($0) == draggedKey }),
+              let to = list.firstIndex(where: { Self.filterKey($0) == targetKey }) else { return false }
+
+        let moved = list.remove(at: from)
+        list.insert(moved, at: to)
+
+        withAnimation(.snappy(duration: 0.25)) {
+            for (index, account) in list.enumerated() {
+                account.sortOrder = index
+            }
+        }
+        try? modelContext.save()
+        dropTargetKey = nil
+        return true
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title.uppercased())
+            .font(.caption.weight(.bold))
+            .tracking(1.2)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
+    }
+
+    /// Доля каждого счёта в сумме положительных рублёвых остатков тех, что входят в итог.
+    private func positiveShares(_ balances: [PersistentIdentifier: Double], rubRates: RubRateTable) -> [PersistentIdentifier: Double] {
+        var values: [PersistentIdentifier: Double] = [:]
+        for account in activeAccounts where !isExcludedFromTotal(account) {
+            if let value = rubValue(of: account, balances: balances, rubRates: rubRates), value > 0 {
+                values[account.persistentModelID] = value
+            }
+        }
+        let sum = values.values.reduce(0, +)
+        guard sum > 0 else { return [:] }
+        return values.mapValues { $0 / sum }
     }
 
     /// Баланс в рублях по последнему известному курсу (знак сохраняется).
@@ -179,47 +302,152 @@ struct AccountsView: View {
         return balance * rate
     }
 
-    /// Сумма активных счетов в рублях. Счета без курса в сумму не входят.
+    // MARK: - Total
+
+    /// Сумма счетов, входящих в итог, в рублях. Счета без курса в сумму не входят.
     private func totalCard(_ balances: [PersistentIdentifier: Double], rubRates: RubRateTable) -> some View {
         var total = 0.0
         var skipped: [String] = []
+        var segments: [(Double, Color)] = []
+
         for account in activeAccounts where !isExcludedFromTotal(account) {
             let balance = balances[account.persistentModelID] ?? 0
             let code = CurrencyDisplay.normalizedCode(from: account.currencyCode)
+            let rub: Double?
             if code == "RUB" {
-                total += balance
-            } else if let rub = rubEquivalent(of: balance, account: account, rubRates: rubRates) {
+                rub = balance
+            } else {
+                rub = rubEquivalent(of: balance, account: account, rubRates: rubRates)
+            }
+
+            if let rub {
                 total += rub
+                if rub > 0 { segments.append((rub, account.accentColor)) }
             } else if balance != 0 {
                 skipped.append(account.name)
             }
         }
+        segments.sort { $0.0 > $1.0 }
 
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("Всего в рублях")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+        let glow: Color = total < 0 ? .red : (Color(hex: "#5E5CE6") ?? .indigo)
+        let includedCount = activeAccounts.filter { !isExcludedFromTotal($0) }.count
 
-            Text("≈ \(Self.formattedRub(total))")
-                .font(.title.bold())
-                .foregroundStyle(total < 0 ? .red : .primary)
+        return VStack(alignment: .leading, spacing: 14) {
+            Text("ВСЕГО В РУБЛЯХ")
+                .font(.caption.weight(.bold))
+                .tracking(1.4)
+                .foregroundStyle(.white.opacity(0.55))
 
-            if isFiltered {
-                Text("В итоге: \(activeAccounts.filter { !isExcludedFromTotal($0) }.count) из \(activeAccounts.count) счетов")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            totalAmount(total)
+
+            if segments.count > 1 {
+                compositionBar(segments)
             }
 
-            if !skipped.isEmpty {
-                Text("Без курса, не учтены: \(skipped.joined(separator: ", "))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                chip(isFiltered ? "В итоге \(includedCount) из \(activeAccounts.count)" : "\(activeAccounts.count) \(Self.accountsWord(activeAccounts.count))",
+                     systemImage: isFiltered ? "line.3.horizontal.decrease" : "square.stack.3d.up.fill")
+
+                if !skipped.isEmpty {
+                    chip("Без курса: \(skipped.joined(separator: ", "))", systemImage: "exclamationmark.triangle.fill")
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(Color.gray.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .padding(20)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(LinearGradient(
+                        colors: [Color(white: 0.13), Color(white: 0.07)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ))
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(RadialGradient(
+                        colors: [glow.opacity(0.42), glow.opacity(0)],
+                        center: .topTrailing,
+                        startRadius: 0,
+                        endRadius: 300
+                    ))
+            }
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [glow.opacity(0.6), Color.white.opacity(0.05)],
+                        startPoint: .topTrailing,
+                        endPoint: .bottomLeading
+                    ),
+                    lineWidth: 1
+                )
+        }
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func totalAmount(_ value: Double) -> some View {
+        let text = Self.formattedNumber(value)
+        let parts = text.split(separator: ",", maxSplits: 1).map(String.init)
+        let whole = parts.first ?? text
+        let fraction = parts.count > 1 ? "," + parts[1] : ""
+
+        return (
+            Text("≈ ")
+                .font(.system(size: 22, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.45))
+            + Text(whole)
+                .font(.system(size: 46, weight: .heavy, design: .rounded))
+                .foregroundStyle(value < 0 ? Color.red : Color.white)
+            + Text(fraction + " ₽")
+                .font(.system(size: 22, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.5))
+        )
+        .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.5)
+        .contentTransition(.numericText(value: value))
+    }
+
+    /// Из чего складывается итог: полоса по долям положительных счетов в их цветах.
+    private func compositionBar(_ segments: [(Double, Color)]) -> some View {
+        let sum = segments.reduce(0) { $0 + $1.0 }
+
+        return GeometryReader { proxy in
+            let gap: CGFloat = 3
+            let usable = proxy.size.width - gap * CGFloat(segments.count - 1)
+
+            HStack(spacing: gap) {
+                ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                    Capsule()
+                        .fill(LinearGradient(colors: [segment.1, segment.1.opacity(0.6)], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: max(usable * segment.0 / sum, 5))
+                }
+            }
+        }
+        .frame(height: 8)
+    }
+
+    private func chip(_ text: String, systemImage: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: systemImage)
+                .font(.system(size: 10, weight: .bold))
+            Text(text)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(.white.opacity(0.75))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Color.white.opacity(0.1), in: Capsule())
+    }
+
+    private static func accountsWord(_ count: Int) -> String {
+        let mod10 = count % 10
+        let mod100 = count % 100
+        if mod10 == 1 && mod100 != 11 { return "счёт" }
+        if (2...4).contains(mod10) && !(12...14).contains(mod100) { return "счёта" }
+        return "счетов"
     }
 
     private static let rubFormatter: NumberFormatter = {
@@ -233,10 +461,10 @@ struct AccountsView: View {
         return formatter
     }()
 
-    private static func formattedRub(_ value: Double) -> String {
+    private static func formattedNumber(_ value: Double) -> String {
         let sign = value < 0 ? "-" : ""
         let number = rubFormatter.string(from: NSNumber(value: abs(value))) ?? "\(abs(value))"
-        return "\(sign)\(number) ₽"
+        return "\(sign)\(number)"
     }
 
     private var emptyState: some View {
@@ -263,7 +491,6 @@ struct AccountsView: View {
     }
 }
 
-
 /// Какие счета входят в «Всего в рублях». Остальные остаются в списке, но серыми
 /// и в итог не идут.
 private struct AccountsFilterSheet: View {
@@ -279,6 +506,22 @@ private struct AccountsFilterSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    HStack(spacing: 10) {
+                        quickButton("Выбрать все", systemImage: "checkmark.circle") {
+                            hiddenKeysRaw = ""
+                        }
+                        .disabled(hiddenKeys.isEmpty)
+
+                        quickButton("Убрать все", systemImage: "circle.slash") {
+                            hiddenKeysRaw = accounts.map(AccountsView.filterKey).sorted().joined(separator: "\n")
+                        }
+                        .disabled(accounts.allSatisfy { hiddenKeys.contains(AccountsView.filterKey($0)) })
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                }
+
                 Section {
                     ForEach(accounts.filter { !$0.isArchived }) { account in
                         row(account)
@@ -297,16 +540,23 @@ private struct AccountsFilterSheet: View {
             .navigationTitle("Счета в итоге")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Все") { hiddenKeysRaw = "" }
-                        .disabled(hiddenKeys.isEmpty)
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Готово") { dismiss() }
                 }
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func quickButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 
     private func row(_ account: Account) -> some View {

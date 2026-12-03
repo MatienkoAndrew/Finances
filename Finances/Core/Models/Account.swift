@@ -19,6 +19,8 @@ final class Account {
     var createdAt: Date
     /// Кредитный лимит карты; nil — не кредитка. Optional — старые счета не ломаются при миграции.
     var creditLimit: Double?
+    /// Порядок счетов на экране «Счета» (перетаскиванием); nil — по умолчанию, по размеру остатка.
+    var sortOrder: Int?
 
     init(
         name: String,
@@ -27,7 +29,8 @@ final class Account {
         note: String? = nil,
         isArchived: Bool = false,
         createdAt: Date = Date(),
-        creditLimit: Double? = nil
+        creditLimit: Double? = nil,
+        sortOrder: Int? = nil
     ) {
         self.name = name
         self.currencyCode = currencyCode
@@ -36,6 +39,7 @@ final class Account {
         self.isArchived = isArchived
         self.createdAt = createdAt
         self.creditLimit = creditLimit
+        self.sortOrder = sortOrder
     }
 }
 
