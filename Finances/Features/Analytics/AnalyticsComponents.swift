@@ -73,6 +73,8 @@ struct AnalyticsTrendBadge: View {
 struct AnalyticsMetricTile: View {
     let value: String
     let title: String
+    /// Маленькая стрелка-подсказка: плитку можно коснуться, чтобы сменить значение.
+    var showsSwitchHint = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -83,11 +85,19 @@ struct AnalyticsMetricTile: View {
                 .minimumScaleFactor(0.7)
                 .contentTransition(.numericText())
 
-            Text(title)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+            HStack(spacing: 3) {
+                Text(title)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .contentTransition(.interpolate)
+
+                if showsSwitchHint {
+                    Image(systemName: "arrow.left.arrow.right")
+                        .font(.system(size: 8, weight: .bold))
+                }
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
