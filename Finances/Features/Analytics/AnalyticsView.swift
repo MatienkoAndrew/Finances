@@ -47,9 +47,6 @@ struct AnalyticsView: View {
     /// Вид графика по категориям (выбор запоминается между запусками).
     @AppStorage("analytics.categoryChartStyle") private var categoryChartStyle: CategoryChartStyle = .bars
     /// Порядок строк в списке категорий (запоминается).
-    /// Какое среднее в день показывает карточка метки: только за дни на месте или общее.
-    @AppStorage("analytics.tagAverageOnSite") private var tagAverageOnSite = false
-
     @State private var isShowingPeriodPicker = false
 
     /// Самый ранний год с операциями — граница выбора месяца.
@@ -615,12 +612,12 @@ struct AnalyticsView: View {
         let snapshot = report.snapshot
         let color = tagColor(tag)
         // Дни — дни пребывания (заранее купленный билет не растягивает поездку).
-        // Среднее в день — как в «Динамике»: все траты метки на все дни её
-        // периода, вместе с днями покупки билетов и броней.
+        // Среднее в день — только по датам пребывания (до сегодня): траты в эти
+        // дни ÷ эти дни. Билет, купленный за месяц, среднее не размывает.
         let trip = report.tripStats
         let days = trip?.stayDays ?? tagPeriodDays(snapshot)
         let periodDays = tagPeriodDays(snapshot)
-        let perDay = periodDays > 0 ? snapshot.totalExpensesRub / Double(periodDays) : 0
+        let perDay = trip?.perDayOnSite ?? (periodDays > 0 ? snapshot.totalExpensesRub / Double(periodDays) : 0)
 
         return VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 12) {
@@ -666,22 +663,7 @@ struct AnalyticsView: View {
 
             HStack(spacing: 8) {
                 AnalyticsMetricTile(value: "\(snapshot.expenseCount)", title: operationsWord(snapshot.expenseCount))
-                if let trip, trip.beforeRub >= 0.5 {
-                    // Есть траты до поездки — два разных среднего, переключаются касанием.
-                    let onSite = tagAverageOnSite
-                    Button {
-                        withAnimation(.snappy) { tagAverageOnSite.toggle() }
-                    } label: {
-                        AnalyticsMetricTile(
-                            value: TagFormatting.rub(onSite ? trip.perDayOnSite : perDay),
-                            title: onSite ? "в день на месте" : "в день со всем",
-                            showsSwitchHint: true
-                        )
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    AnalyticsMetricTile(value: TagFormatting.rub(perDay), title: "в среднем в день")
-                }
+                AnalyticsMetricTile(value: TagFormatting.rub(perDay), title: "в среднем в день")
                 AnalyticsMetricTile(value: "\(days)", title: daysWord(days))
             }
 
