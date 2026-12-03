@@ -28,13 +28,31 @@ struct AccountsView: View {
     @Environment(\.allTransactionsSnapshot) private var transactionsSnapshot
 
     @State private var isShowingAddAccount = false
+    @State private var isShowingFilter = false
+
+    /// Скрытые фильтром счета — ключи через перевод строки. Хранятся именно скрытые,
+    /// чтобы новый счёт (например, созданный импортом) сразу был виден.
+    @AppStorage("accounts.hiddenKeys") private var hiddenKeysRaw = ""
+
+    private var hiddenKeys: Set<String> {
+        Set(hiddenKeysRaw.split(separator: "\n").map(String.init))
+    }
+
+    private var isFiltered: Bool {
+        accounts.contains { hiddenKeys.contains(AccountsView.filterKey($0)) }
+    }
 
     private var activeAccounts: [Account] {
-        accounts.filter { !$0.isArchived }
+        accounts.filter { !$0.isArchived && !hiddenKeys.contains(Self.filterKey($0)) }
     }
 
     private var archivedAccounts: [Account] {
-        accounts.filter(\.isArchived)
+        accounts.filter { $0.isArchived && !hiddenKeys.contains(Self.filterKey($0)) }
+    }
+
+    /// Стабильный ключ счёта для хранения фильтра (идентификатор SwiftData для этого не годится).
+    static func filterKey(_ account: Account) -> String {
+        "\(account.name)|\(account.currencyCode)|\(Int(account.createdAt.timeIntervalSince1970))"
     }
 
     var body: some View {
@@ -44,8 +62,10 @@ struct AccountsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if activeAccounts.isEmpty {
+                    if accounts.filter({ !$0.isArchived }).isEmpty {
                         emptyState
+                    } else if activeAccounts.isEmpty && archivedAccounts.isEmpty {
+                        allHiddenState
                     } else {
                         totalCard(balances, rubRates: rubRates)
 
@@ -60,6 +80,13 @@ struct AccountsView: View {
             }
             .navigationTitle("Счета")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        isShowingFilter = true
+                    } label: {
+                        Image(systemName: isFiltered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         isShowingAddAccount = true
@@ -67,6 +94,9 @@ struct AccountsView: View {
                         Image(systemName: "plus")
                     }
                 }
+            }
+            .sheet(isPresented: $isShowingFilter) {
+                AccountsFilterSheet(accounts: accounts, hiddenKeysRaw: $hiddenKeysRaw)
             }
             .sheet(isPresented: $isShowingAddAccount) {
                 AddAccountView()
@@ -170,6 +200,12 @@ struct AccountsView: View {
                 .font(.title.bold())
                 .foregroundStyle(total < 0 ? .red : .primary)
 
+            if isFiltered {
+                Text("Выбрано счетов: \(activeAccounts.count) из \(accounts.filter { !$0.isArchived }.count)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             if !skipped.isEmpty {
                 Text("Без курса, не учтены: \(skipped.joined(separator: ", "))")
                     .font(.caption)
@@ -199,6 +235,20 @@ struct AccountsView: View {
         return "\(sign)\(number) ₽"
     }
 
+    private var allHiddenState: some View {
+        VStack(spacing: 12) {
+            Text("Все счета скрыты фильтром")
+                .font(.headline)
+
+            Button("Показать все") {
+                hiddenKeysRaw = ""
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
+    }
+
     private var emptyState: some View {
         VStack(spacing: 12) {
             Image(systemName: "wallet.bifold")
@@ -220,5 +270,71 @@ struct AccountsView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 40)
+    }
+}
+
+
+/// Какие счета показывать на экране «Счета»: список и итог «Всего в рублях» считаются
+/// только по выбранным.
+private struct AccountsFilterSheet: View {
+    let accounts: [Account]
+    @Binding var hiddenKeysRaw: String
+
+    @Environment(\.dismiss) private var dismiss
+
+    private var hiddenKeys: Set<String> {
+        Set(hiddenKeysRaw.split(separator: "\n").map(String.init))
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(accounts.filter { !$0.isArchived }) { account in
+                        row(account)
+                    }
+                }
+
+                let archived = accounts.filter(\.isArchived)
+                if !archived.isEmpty {
+                    Section("Архив") {
+                        ForEach(archived) { account in
+                            row(account)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Счета в итоге")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Все") { hiddenKeysRaw = "" }
+                        .disabled(hiddenKeys.isEmpty)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Готово") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func row(_ account: Account) -> some View {
+        let key = AccountsView.filterKey(account)
+        return Toggle(isOn: Binding(
+            get: { !hiddenKeys.contains(key) },
+            set: { isVisible in
+                var keys = hiddenKeys
+                if isVisible { keys.remove(key) } else { keys.insert(key) }
+                hiddenKeysRaw = keys.sorted().joined(separator: "\n")
+            }
+        )) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(account.name)
+                Text("\(account.type.title) · \(account.currencyCode)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 }
