@@ -151,6 +151,9 @@ struct SwipeExcludeRow<Content: View>: View {
     let isEnabled: Bool
     let isExcluded: Bool
     let onToggle: () -> Void
+    /// Момент последнего смахивания. Кнопка отпускается внутри строки и после жеста
+    /// сама считает его нажатием, поэтому действия кнопок сверяются с этим временем.
+    @Binding var lastSwipe: Date
     @ViewBuilder var content: Content
 
     @State private var offset: CGFloat = 0
@@ -216,6 +219,7 @@ struct SwipeExcludeRow<Content: View>: View {
                 guard axis == .horizontal else { return }
 
                 isSwiping = true
+                lastSwipe = .now
                 // Исключить — вправо, вернуть — влево; в другую сторону строка не идёт.
                 let signed = isExcluded ? min(dx, 0) : max(dx, 0)
                 let magnitude = abs(signed)
@@ -237,6 +241,7 @@ struct SwipeExcludeRow<Content: View>: View {
                 }
                 axis = nil
                 isPastThreshold = false
+                if wasHorizontal { lastSwipe = .now }
                 // Касание, которым закончился жест, не должно открыть строку.
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(250))
