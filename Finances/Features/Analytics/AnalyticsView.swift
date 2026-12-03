@@ -1691,13 +1691,6 @@ struct AnalyticsView: View {
                     scope: report.scope,
                     isFilterable: isFilterable
                 )
-
-                if isFilterable {
-                    Text("Снимите галочку, чтобы посчитать метку без категории или подкатегории — например, без самолёта.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 4)
-                }
             }
         }
     }
@@ -1726,17 +1719,7 @@ struct AnalyticsView: View {
         }
     }
 
-    // MARK: Галочки исключения
-
-    private enum IncludeState { case included, partial, excluded }
-
-    private func includeState(of item: AnalyticsCategoryTotal) -> IncludeState {
-        if excludedTagCategories.contains(item.category) { return .excluded }
-        let hasExcludedSub = item.subcategories.contains {
-            excludedTagCategories.contains(Self.categoryKey(item.category, $0.name))
-        }
-        return hasExcludedSub ? .partial : .included
-    }
+    // MARK: Исключение смахиванием
 
     private func toggleCategory(_ item: AnalyticsCategoryTotal) {
         withAnimation(.snappy(duration: 0.25)) {
@@ -1768,22 +1751,35 @@ struct AnalyticsView: View {
         }
     }
 
-    private func includeBox(_ state: IncludeState, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: {
-                switch state {
-                case .included: "checkmark.circle.fill"
-                case .partial: "minus.circle.fill"
-                case .excluded: "circle"
+    /// Смахивание строки справа налево исключает её (серая), обратно — вправо или касанием.
+    private func excludable<Content: View>(
+        _ content: Content,
+        isFilterable: Bool,
+        isExcluded: Bool,
+        toggle: @escaping () -> Void
+    ) -> some View {
+        content
+            .opacity(isExcluded ? 0.45 : 1)
+            .overlay {
+                if isFilterable && isExcluded {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: toggle)
                 }
-            }())
-            .font(.title3)
-            .foregroundStyle(state == .excluded ? Color.secondary : Color.accentColor)
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(state == .excluded ? "Учитывать" : "Не учитывать")
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24)
+                    .onEnded { value in
+                        guard isFilterable else { return }
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        // Только заметно горизонтальный жест — вертикальная прокрутка не задевается.
+                        guard abs(dx) > 60, abs(dx) > abs(dy) * 2 else { return }
+                        if (dx < 0 && !isExcluded) || (dx > 0 && isExcluded) {
+                            toggle()
+                        }
+                    }
+            )
     }
 
     /// Строка категории. Категория с подкатегориями раскрывает их списком
@@ -1797,17 +1793,14 @@ struct AnalyticsView: View {
         scope: AnalyticsScope,
         isFilterable: Bool = false
     ) -> some View {
-        let state = includeState(of: item)
-        let isExpanded = !collapsedCategories.contains(item.category) && state != .excluded
+        let isExcluded = excludedTagCategories.contains(item.category)
+        let isExpanded = !collapsedCategories.contains(item.category) && !isExcluded
 
-        HStack(spacing: 0) {
-            if isFilterable {
-                includeBox(state) { toggleCategory(item) }
-                    .padding(.leading, 6)
-            }
-            categoryRowBody(item, maxTotal: maxTotal, share: share, scope: scope, isExpanded: isExpanded)
-                .opacity(state == .excluded ? 0.45 : 1)
-        }
+        excludable(
+            categoryRowBody(item, maxTotal: maxTotal, share: share, scope: scope, isExpanded: isExpanded),
+            isFilterable: isFilterable,
+            isExcluded: isExcluded
+        ) { toggleCategory(item) }
 
         if isExpanded && !item.subcategories.isEmpty {
             subcategoryRows(item, scope: scope, isFilterable: isFilterable)
@@ -1852,14 +1845,7 @@ struct AnalyticsView: View {
         VStack(spacing: 0) {
             ForEach(item.subcategories) { subcategory in
                 let isExcluded = excludedTagCategories.contains(Self.categoryKey(item.category, subcategory.name))
-                HStack(spacing: 0) {
-                    if isFilterable {
-                        includeBox(isExcluded ? .excluded : .included) {
-                            toggleSubcategory(subcategory, in: item)
-                        }
-                        .scaleEffect(0.85)
-                        .padding(.leading, 34)
-                    }
+                excludable(
                     NavigationLink {
                         TransactionListByCategoryView(
                             categoryTitle: item.category,
@@ -1867,11 +1853,12 @@ struct AnalyticsView: View {
                             scope: scope
                         )
                     } label: {
-                        subcategoryRow(subcategory, in: item, leading: isFilterable ? 6 : 58)
+                        subcategoryRow(subcategory, in: item)
                     }
-                    .buttonStyle(SettingsPressStyle())
-                    .opacity(isExcluded ? 0.45 : 1)
-                }
+                    .buttonStyle(SettingsPressStyle()),
+                    isFilterable: isFilterable,
+                    isExcluded: isExcluded
+                ) { toggleSubcategory(subcategory, in: item) }
             }
 
             NavigationLink {
