@@ -87,6 +87,7 @@ struct RootTabView: View {
             ExchangeRateDifferenceCategorySync.run(context: modelContext)
             // Отмены снятия наличных и комиссий банком гасят свои операции.
             BankCancellationSync.run(context: modelContext)
+            TBankCreditLimitMigration.run(context: modelContext)
             // Копии меток с одинаковым именем (например, от двойного касания).
             TransactionTagSync.removeDuplicates(context: modelContext)
         }
