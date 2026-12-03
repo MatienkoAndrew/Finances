@@ -3,7 +3,7 @@
 //  Finances
 //
 //  Цифры поездки (метки): полная стоимость вместе с заранее купленными
-//  билетами и траты в день только за дни пребывания.
+//  билетами и среднее в день — вся стоимость ÷ дни, проведённые на месте.
 //
 
 import Foundation
@@ -27,8 +27,9 @@ struct TripStats {
     /// Категории по полной стоимости, по убыванию.
     let categories: [AnalyticsCategoryTotal]
 
-    var perDayOnSite: Double {
-        stayDays > 0 ? onSiteRub / Double(stayDays) : 0
+    /// Среднее в день: все траты метки (и купленный за месяц билет) ÷ фактические дни на месте.
+    var perDay: Double {
+        stayDays > 0 ? totalRub / Double(stayDays) : 0
     }
 
     static func make(
