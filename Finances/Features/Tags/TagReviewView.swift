@@ -26,6 +26,9 @@ struct TagReviewView: View {
     /// с экрана, при сворачивании приложения и по кнопке «Все».
     @State private var decisions: [PersistentIdentifier: Bool] = [:]
 
+    /// Операция, открытая касанием по строке, — посмотреть подробности перед решением.
+    @State private var openedTransaction: Transaction?
+
     private var pending: [Transaction] {
         transactions.filter { $0.isTagPending(tag.name) && decisions[$0.persistentModelID] == nil }
     }
@@ -78,6 +81,9 @@ struct TagReviewView: View {
             }
         }
         .sensoryFeedback(.success, trigger: pending.count)
+        .navigationDestination(item: $openedTransaction) { transaction in
+            TransactionDetailView(transaction: transaction)
+        }
         .onDisappear(perform: saveDecisions)
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { saveDecisions() }
@@ -86,7 +92,18 @@ struct TagReviewView: View {
 
     private func row(for transaction: Transaction) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            TransactionRowView(transaction: transaction, showsDate: true, hiddenTagNames: [tag.name])
+            Button {
+                openedTransaction = transaction
+            } label: {
+                HStack(spacing: 8) {
+                    TransactionRowView(transaction: transaction, showsDate: true, hiddenTagNames: [tag.name])
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
 
             HStack(spacing: 8) {
                 Button {
