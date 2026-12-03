@@ -15,10 +15,7 @@ struct CashReconciliationView: View {
     @State private var errorMessage: String?
 
     private var actualBalance: Double? {
-        let normalized = actualText
-            .replacingOccurrences(of: " ", with: "")
-            .replacingOccurrences(of: ",", with: ".")
-        return Double(normalized)
+        AmountInputFormatter.parse(actualText)
     }
 
     private var difference: Double? {
@@ -37,6 +34,10 @@ struct CashReconciliationView: View {
                         TextField("0", text: $actualText)
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.trailing)
+                            .onChange(of: actualText) { _, newValue in
+                                let formatted = AmountInputFormatter.format(newValue)
+                                if formatted != newValue { actualText = formatted }
+                            }
                         Text(account.currencyCode)
                             .foregroundStyle(.secondary)
                     }

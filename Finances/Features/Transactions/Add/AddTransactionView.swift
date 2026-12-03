@@ -461,45 +461,7 @@ struct AddTransactionView: View {
     }
 
     private func formatAmountInput(_ input: String) -> String {
-        let filtered = input.filter { $0.isNumber || $0 == "," || $0 == "." || $0 == " " }
-        let normalized = filtered
-            .replacingOccurrences(of: " ", with: "")
-            .replacingOccurrences(of: ".", with: ",")
-
-        guard !normalized.isEmpty else { return "" }
-
-        let parts = normalized.split(separator: ",", omittingEmptySubsequences: false)
-        let integerDigits = String(parts.first ?? "").filter(\.isNumber)
-        let formattedInteger = formatGroupedInteger(integerDigits)
-
-        if parts.count == 1 {
-            return formattedInteger
-        }
-
-        let fractionalDigits = parts.dropFirst().joined().filter(\.isNumber)
-        let limitedFraction = String(fractionalDigits.prefix(2))
-
-        if normalized.hasSuffix(",") && limitedFraction.isEmpty {
-            return formattedInteger + ","
-        }
-
-        return limitedFraction.isEmpty
-            ? formattedInteger
-            : formattedInteger + "," + limitedFraction
-    }
-
-    private func formatGroupedInteger(_ digits: String) -> String {
-        guard !digits.isEmpty else { return "" }
-        guard let number = Int(digits) else { return digits }
-
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.locale = Locale(identifier: "ru_RU")
-        formatter.maximumFractionDigits = 0
-        formatter.groupingSeparator = " "
-        formatter.decimalSeparator = ","
-
-        return formatter.string(from: NSNumber(value: number)) ?? digits
+        AmountInputFormatter.format(input)
     }
 
     private func formattedRubAmount(_ value: Double) -> String {
