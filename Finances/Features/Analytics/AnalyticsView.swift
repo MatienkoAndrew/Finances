@@ -408,6 +408,14 @@ struct AnalyticsView: View {
         )
     }
 
+    /// Лента времени пересоздаётся при смене масштаба и длины страницы (28/30/31 день,
+    /// 365/366). Иначе Charts при смене ширины видимого окна сбрасывает прокрутку
+    /// к началу истории, не сообщив об этом, и график остаётся пустым.
+    private func timelineChartIdentity(_ page: AnalyticsPeriodPage) -> String {
+        let days = Calendar.current.dateComponents([.day], from: page.startDate, to: page.endDateExclusive).day ?? 0
+        return "\(selectedScale)-\(days)"
+    }
+
     /// Смена метки или интервала пересоздаёт график (сбрасывает выбор столбика).
     private func tagChartIdentity(_ report: Report) -> String {
         let name = selectedTag?.name ?? ""
@@ -1158,7 +1166,7 @@ struct AnalyticsView: View {
                             onPageSettled: settlePage(at:)
                         )
                     )
-                    .id(selectedScale)
+                    .id(timelineChartIdentity(snapshot.page))
                 } else if let first = snapshot.chartPoints.first {
                     let points = snapshot.chartPoints
                     let pageEnd = snapshot.page.endDateExclusive
