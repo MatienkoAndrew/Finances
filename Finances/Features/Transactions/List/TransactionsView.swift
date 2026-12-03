@@ -490,8 +490,12 @@ struct TransactionsView: View {
             }
 
             do {
-                let statement = try await readStatementInBackground(from: url)
-                finishImport(statement, fileName: url.lastPathComponent)
+                switch try await readStatementInBackground(from: url) {
+                case .kaspi(let statement):
+                    finishImport(statement, fileName: url.lastPathComponent)
+                case .tbank(let statement):
+                    finishTBankImport(statement, fileName: url.lastPathComponent)
+                }
             } catch {
                 importErrorMessage = error.localizedDescription
             }
@@ -500,12 +504,12 @@ struct TransactionsView: View {
 
     /// Чтение PDF — самая долгая часть импорта, поэтому она идёт вне главного потока,
     /// а прогресс по страницам приходит через поток значений.
-    private func readStatementInBackground(from url: URL) async throws -> KaspiStatement {
+    private func readStatementInBackground(from url: URL) async throws -> ImportedStatement {
         let (progress, continuation) = AsyncStream.makeStream(of: Double.self)
 
         let reading = Task.detached(priority: .userInitiated) {
             defer { continuation.finish() }
-            return try PDFImporter.readStatement(from: url) { continuation.yield($0) }
+            return try PDFImporter.readAnyStatement(from: url) { continuation.yield($0) }
         }
 
         for await value in progress {
@@ -590,6 +594,61 @@ struct TransactionsView: View {
             }
             importErrorMessage = PDFImporterError.noNewTransactionsFound.localizedDescription
         } catch {
+            importErrorMessage = error.localizedDescription
+        }
+    }
+
+    /// Справка Т-Банка: дебетовый счёт или кредитная карта.
+    private func finishTBankImport(_ statement: TBankStatement, fileName: String) {
+        do {
+            let (importResult, account) = try TBankImporter.importStatement(
+                statement,
+                fileName: fileName,
+                existingTransactions: transactions,
+                accounts: accounts,
+                rules: categoryRules,
+                categories: categories
+            )
+
+            for newAccount in importResult.accountsToCreate {
+                modelContext.insert(newAccount)
+            }
+
+            for transaction in importResult.transactions {
+                modelContext.insert(transaction)
+            }
+
+            TransactionTagSync.applyPeriodTags(to: importResult.transactions, context: modelContext)
+
+            try modelContext.save()
+
+            let alignedBy = try TBankImporter.alignBalance(statement: statement, account: account, context: modelContext)
+
+            Task { await ExchangeRateSync.shared.run(context: modelContext) }
+
+            ImportHistory.add(ImportRecord(
+                importedAt: importResult.importedAt,
+                fileName: importResult.fileName,
+                createdAccountKeys: importResult.accountsToCreate.map(ImportHistory.key(of:)),
+                modifications: [],
+                removedDuplicateIDs: [],
+                replacedWalletPayments: []
+            ))
+
+            lastImportedAt = importResult.importedAt
+            lastBalanceCheck = nil
+
+            var message = "\(account.name): " + importResult.summaryMessage
+            if let alignedBy, abs(alignedBy) >= 0.005 {
+                message += "\nБаланс счёта выровнен по выписке (начальный остаток \(alignedBy > 0 ? "+" : "")\(Int(alignedBy.rounded())) ₽)."
+            }
+            importResultMessage = message
+
+            Task {
+                await AICategorizer.runIfEnabled(context: modelContext)
+            }
+        } catch {
+            modelContext.rollback()
             importErrorMessage = error.localizedDescription
         }
     }
