@@ -143,8 +143,8 @@ struct AnalyticsCategoryIcon: View {
     }
 }
 
-/// Строка, которую можно смахнуть справа налево, чтобы не учитывать её, и обратно —
-/// слева направо. Строка едет за пальцем, под ней открывается плашка действия;
+/// Строка, которую можно смахнуть слева направо, чтобы не учитывать её, и обратно —
+/// справа налево. Строка едет за пальцем, под ней открывается плашка действия;
 /// отпущенная дальше порога — переключается. Исключённая строка серая, касание
 /// тоже возвращает её. Пока идёт смахивание, касания внутри строки не срабатывают.
 struct SwipeExcludeRow<Content: View>: View {
@@ -189,7 +189,7 @@ struct SwipeExcludeRow<Content: View>: View {
         let progress = min(abs(offset) / threshold, 1)
         let color: Color = isExcluded ? .green : .gray
 
-        return ZStack(alignment: isExcluded ? .leading : .trailing) {
+        return ZStack(alignment: isExcluded ? .trailing : .leading) {
             color.opacity(0.25 + 0.35 * progress)
 
             HStack(spacing: 6) {
@@ -216,8 +216,8 @@ struct SwipeExcludeRow<Content: View>: View {
                 guard axis == .horizontal else { return }
 
                 isSwiping = true
-                // Исключить — влево, вернуть — вправо; в другую сторону строка не идёт.
-                let signed = isExcluded ? max(dx, 0) : min(dx, 0)
+                // Исключить — вправо, вернуть — влево; в другую сторону строка не идёт.
+                let signed = isExcluded ? min(dx, 0) : max(dx, 0)
                 let magnitude = abs(signed)
                 // За порогом строка тянется с сопротивлением.
                 let eased = magnitude <= threshold ? magnitude : threshold + (magnitude - threshold) * 0.3
@@ -229,7 +229,7 @@ struct SwipeExcludeRow<Content: View>: View {
                 let dx = value.translation.width
                 let shouldToggle = wasHorizontal
                     && abs(dx) >= threshold
-                    && ((dx < 0 && !isExcluded) || (dx > 0 && isExcluded))
+                    && ((dx > 0 && !isExcluded) || (dx < 0 && isExcluded))
 
                 withAnimation(.snappy(duration: 0.25)) {
                     offset = 0
